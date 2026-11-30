@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadState, saveState, mergeStates, normalize } from './src/state.mjs';
+import { countWords, loadState, saveState, mergeStates, normalize } from './src/state.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -196,7 +196,7 @@ async function api(req, res, url) {
       for (const old of keep.slice(40)) {
         try { fs.unlinkSync(path.join(dir, old.f)); } catch (e) { /* ignore */ }
       }
-      return send(res, 200, { ok: true, file: path.basename(file), words: Object.keys(st.words).length });
+      return send(res, 200, { ok: true, file: path.basename(file), words: countWords(st), decks: Object.keys(st.decks || {}).length });
     } catch (e) {
       return send(res, 500, { error: String(e.message || e) });
     }
@@ -230,7 +230,7 @@ async function api(req, res, url) {
       if (!fs.existsSync(full)) return send(res, 404, { error: '备份文件不存在' });
       const st = normalize(JSON.parse(fs.readFileSync(full, 'utf8')));
       commit(st);
-      return send(res, 200, { ok: true, rev: st.meta.rev, words: Object.keys(st.words).length, at: st.meta.updatedAt });
+      return send(res, 200, { ok: true, rev: st.meta.rev, words: countWords(st), at: st.meta.updatedAt });
     } catch (e) {
       return send(res, 500, { error: String(e.message || e) });
     }
@@ -253,7 +253,7 @@ async function api(req, res, url) {
     if (mode === 'push') {
       const next = normalize({
         ...local,
-        words: incoming.words,
+        decks: incoming.decks,
         passages: incoming.passages,
         logs: incoming.logs,
         meta: { ...local.meta, replaceSeq: Math.max(localSeq, incomingSeq) + 1 },

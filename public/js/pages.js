@@ -40,6 +40,14 @@
     var shown = list.slice(0, lim);
 
     var html = '' +
+      '<div class="deck-bar">' +
+        '<button class="deck-chip" data-act="deck-switch">' +
+          '<span class="dc-name">' + esc(deckName()) + '</span>' +
+          '<span class="dc-count">' + st.total + ' 词</span>' +
+          '<span class="dc-caret">▾</span>' +
+        '</button>' +
+        '<button class="btn small ghost" data-act="deck-new">＋ 新词库</button>' +
+      '</div>' +
       '<div class="stat-row">' +
         '<div class="stat"><b>' + st.total + '</b><span>词库</span></div>' +
         '<div class="stat"><b>' + st.known + '</b><span>已掌握</span></div>' +
@@ -57,7 +65,12 @@
       '</div>';
 
     if (!st.total) {
-      html += emptyBlock('词库还是空的', '在顶部输入框输入一个英文单词并回车，它会自动联网查词并加入词库。', '去查第一个词');
+      html += '<div class="empty"><h3>这个词库还是空的</h3>' +
+        '<p>可以直接导入现成的词表，也可以在顶部输入框查一个词并加入。</p>' +
+        '<div class="btn-row center">' +
+          '<button class="btn primary" data-act="lib-import">导入词表</button>' +
+          '<button class="btn" data-act="lib-replace">用文件替换</button>' +
+        '</div></div>';
     } else if (!list.length) {
       html += '<div class="empty"><p>没有匹配「' + esc(libState.q) + '」的词。</p></div>';
     } else {
@@ -104,8 +117,120 @@
         libState.limit = (libState.limit || 60) + 60;
         pages.lib();
       }
+      if (e.target.closest('[data-act="deck-switch"]')) deckSheet();
+      if (e.target.closest('[data-act="deck-new"]')) newDeckDialog();
+      if (e.target.closest('[data-act="lib-import"]')) importWordsDialog();
+      if (e.target.closest('[data-act="lib-replace"]')) replaceWordsDialog();
     };
   };
+
+  function deckName() {
+    var d = App.deck.active();
+    return d ? d.name : '未选择词库';
+  }
+
+  /* ---------------- 词库切换 ---------------- */
+  function deckSheet(opts) {
+    opts = opts || {};
+    var list = App.deck.list();
+    var rows = list.map(function (d) {
+      return '<button class="deck-row' + (d.active ? ' on' : '') + '" data-act="deck-use" data-id="' + esc(d.id) + '">' +
+        '<span class="dr-main"><b>' + esc(d.name) + '</b>' +
+          '<span class="dr-sub">' + (d.kind === 'builtin' ? '内置' : '自定义') + ' · ' + d.count + ' 词' +
+          (d.ready ? '' : ' · 首次使用会导入') + '</span></span>' +
+        (d.active ? '<span class="dr-on">使用中</span>' : '') +
+      '</button>';
+    }).join('');
+
+    var cur = App.deck.active();
+    var html = '<div class="peek-head"><h3>选择词库</h3><button class="close" data-act="close">✕</button></div>' +
+      '<p class="hint">每个词库的单词、关注度、熟练度都是独立的；切换后词库页/分组/阅读/复习都跟着换。</p>' +
+      '<div class="deck-list">' + rows + '</div>' +
+      '<div class="btn-row">' +
+        '<button class="btn small" data-act="deck-new">＋ 新建空白词库</button>' +
+        (cur ? '<button class="btn small ghost" data-act="deck-rename">重命名</button>' : '') +
+        (cur && Object.keys(App.store.data.decks).length > 1 ? '<button class="btn small danger" data-act="deck-del">删除当前</button>' : '') +
+      '</div>';
+
+    App.sheet(html, function (root) {
+      root.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-act]');
+        if (!b) return;
+        var act = b.getAttribute('data-act');
+        if (act === 'deck-use') {
+          var id = b.getAttribute('data-id');
+          if (id === App.deck.activeId()) { App.closeSheet(); return; }
+          b.classList.add('busy');
+          b.querySelector('.dr-sub').textContent = '正在切换…';
+          App.deck.switchTo(id).then(function () {
+            App.closeSheet();
+            libState.limit = 60;
+            U.toast('已切换到「' + deckName() + '」');
+            App.router.render();
+          }).catch(function (err) {
+            b.classList.remove('busy');
+            U.toast('切换失败：' + (err.message || err));
+          });
+        }
+        if (act === 'deck-new') { App.closeSheet(); newDeckDialog(); }
+        if (act === 'deck-rename') { App.closeSheet(); renameDeckDialog(); }
+        if (act === 'deck-del') {
+          App.closeSheet();
+          var d = App.deck.active();
+          if (!d) return;
+          App.confirm('删除词库「' + d.name + '」？其中 ' + Object.keys(d.words).length + ' 个词和它们的进度都会一起删除。', '删除', true).then(function (ok) {
+            if (!ok) return;
+            App.deck.remove(d.id);
+            U.toast('已删除');
+            App.router.render();
+          });
+        }
+      });
+    });
+  }
+
+  function newDeckDialog() {
+    var html = '<div class="peek-head"><h3>新建词库</h3><button class="close" data-act="close">✕</button></div>' +
+      '<div class="form">' +
+        '<label>名称</label><input id="deckName" class="field" placeholder="例如：专四、雅思、课本 Unit 5" maxlength="24">' +
+        '<p class="hint">创建后是空白词库，可以在词库页导入词表，或直接查词添加。</p>' +
+        '<div class="row-end"><button class="btn primary" data-act="deck-create">创建</button></div>' +
+      '</div>';
+    App.sheet(html, function (root) {
+      U.$('#deckName').focus();
+      root.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-act="deck-create"]');
+        if (!b) return;
+        var name = U.$('#deckName').value.trim();
+        if (!name) return U.toast('给它起个名字');
+        App.deck.create(name);
+        App.closeSheet();
+        U.toast('已创建「' + name + '」');
+        App.router.render();
+      });
+    });
+  }
+
+  function renameDeckDialog() {
+    var d = App.deck.active();
+    if (!d) return;
+    var html = '<div class="peek-head"><h3>重命名词库</h3><button class="close" data-act="close">✕</button></div>' +
+      '<div class="form">' +
+        '<label>名称</label><input id="deckName" class="field" value="' + esc(d.name) + '" maxlength="24">' +
+        '<div class="row-end"><button class="btn primary" data-act="deck-rename-ok">保存</button></div>' +
+      '</div>';
+    App.sheet(html, function (root) {
+      root.addEventListener('click', function (e) {
+        if (!e.target.closest('[data-act="deck-rename-ok"]')) return;
+        var name = U.$('#deckName').value.trim();
+        if (!name) return U.toast('名称不能为空');
+        App.deck.rename(d.id, name);
+        App.closeSheet();
+        U.toast('已重命名');
+        App.router.render();
+      });
+    });
+  }
 
   function chip(k, label, active) {
     return '<button class="chip ' + (k === active ? 'on' : '') + '" data-sort="' + k + '">' + label + '</button>';
@@ -343,7 +468,7 @@
 
   /* ================= 阅读 ================= */
   pages.read = function () {
-    var list = (App.store.data.passages || []).slice().sort(function (a, b) {
+    var list = App.deck.passages().slice().sort(function (a, b) {
       return String(b.createdAt).localeCompare(String(a.createdAt));
     });
     var html = '<div class="page-head"><h1>阅读</h1>' +
@@ -470,6 +595,7 @@
       title: title,
       text: text,
       source: source || 'manual',
+      deck: App.deck.activeId(),
       createdAt: U.now(),
       wordCount: text.split(/\s+/).filter(Boolean).length,
       used: Object.keys(covered),
@@ -568,6 +694,8 @@
       '<div class="review-stage"><div class="flashcard" data-revealed="' + (reviewState.revealed ? '1' : '0') + '">' +
         '<div class="fc-word">' + esc(w.lemma) + '</div>' +
         (phonetic(w) ? '<div class="fc-phon">' + esc(phonetic(w)) + '</div>' : '') +
+        '<div class="fc-meta"><span class="wchip">关注度 ' + (s2i(w.weight) || 1) + '</span>' +
+          '<span class="muted">熟练 ' + (s2i(w.mastery) || 0) + '/5</span></div>' +
         '<button class="phon-btn small" data-act="audio">🔊 发音</button>' +
         (reviewState.revealed ? '<div class="fc-answer">' + renderSenses(w) + '</div>' : '') +
       '</div></div>';
@@ -575,11 +703,12 @@
     if (!reviewState.revealed) {
       html += '<div class="review-actions"><button class="btn primary wide" data-act="reveal">显示释义</button></div>';
     } else {
-      html += '<div class="review-actions grid4">' +
-        '<button class="btn grade g0" data-grade="0">忘记</button>' +
-        '<button class="btn grade g1" data-grade="1">模糊</button>' +
-        '<button class="btn grade g2" data-grade="2">认识</button>' +
-        '<button class="btn grade g3" data-grade="3">熟练</button>' +
+      html += '<div class="review-hint">答得上来就选「认识 / 熟练」，关注度会降；答不出选「模糊 / 忘记」，关注度会升、抽得更勤。</div>' +
+        '<div class="review-actions grid4">' +
+        '<button class="btn grade g0" data-grade="0">忘记 +2</button>' +
+        '<button class="btn grade g1" data-grade="1">模糊 +1</button>' +
+        '<button class="btn grade g2" data-grade="2">认识 −1</button>' +
+        '<button class="btn grade g3" data-grade="3">熟练 −2</button>' +
       '</div>';
     }
     html += '</div>';
@@ -603,6 +732,10 @@
     return due.slice(0, limit);
   }
 
+  /* 奖励机制：认识/熟练 -> 降关注度；模糊/忘记 -> 升关注度。
+     关注度越高，越常被抽到复习、越常出现在生成的短文里。 */
+  var GRADE_WEIGHT = { 0: 2, 1: 1, 2: -1, 3: -2 };
+
   function grade(w, g) {
     var m = s2i(w.mastery);
     if (g === 0) m = Math.max(0, m - 2);
@@ -610,14 +743,29 @@
     else if (g === 2) m = Math.min(5, m + 1);
     else m = Math.min(5, m + 2);
     w.mastery = m;
+
+    var before = s2i(w.weight) || 1;
+    var delta = GRADE_WEIGHT[g] || 0;
+    var after = U.clamp(before + delta, 1, 99);
+    w.weight = after;
+
     var intervals = [0, 1, 2, 4, 8, 16, 30];
     var days = intervals[U.clamp(m, 0, 6)] || 1;
     var d = new Date();
     d.setDate(d.getDate() + days);
     w.nextReview = d.toISOString().slice(0, 10);
     w.updatedAt = U.now();
-    App.store.data.logs.reviews.unshift({ id: U.uid(), word: w.lemma, at: U.now(), grade: g, mastery: m });
+    w.lastReviewAt = U.now();
+    App.store.data.logs.reviews.unshift({
+      id: U.uid(), word: w.lemma, at: U.now(), grade: g, mastery: m,
+      weight: after, dw: after - before,
+    });
     App.store.save();
+
+    if (after !== before) {
+      U.toast('关注度 ' + before + ' → ' + after + (delta > 0 ? ' ↑' : ' ↓'), 1500);
+    }
+
     reviewState.idx++;
     reviewState.revealed = false;
     pages.review();
@@ -860,8 +1008,8 @@
           App.store.data = App.store.data || {};
           Object.keys(j.words).forEach(function (k) {
             var w = App.normalizeWord(j.words[k], k);
-            var cur = App.store.data.words[k];
-            App.store.data.words[k] = cur ? Object.assign({}, w, { weight: Math.max(s2i(cur.weight), s2i(w.weight)) }) : w;
+            var cur = App.deckWords()[k];
+            App.deckWords()[k] = cur ? Object.assign({}, w, { weight: Math.max(s2i(cur.weight), s2i(w.weight)) }) : w;
           });
           App.store.flush();
           U.toast('已导入 ' + Object.keys(j.words).length + ' 个词');
@@ -1048,7 +1196,7 @@
       function refresh() {
         var p = parseWordList(ta.value);
         var keep = U.$('#rKeep').checked;
-        var oldMap = (App.store.data && App.store.data.words) || {};
+        var oldMap = App.deckWords();
         var same = 0;
         p.items.forEach(function (x) { if (oldMap[x.word]) same++; });
         var oldCount = Object.keys(oldMap).length;
@@ -1102,7 +1250,10 @@
 
   async function doReplace(items, opts) {
     var data = App.store.data;
-    var prevWords = JSON.parse(JSON.stringify(data.words || {}));
+    var deck = App.deck.active();
+    if (!deck) return;
+    var oldMap = deck.words;
+    var prevWords = JSON.parse(JSON.stringify(oldMap));
     var prevPassages = JSON.parse(JSON.stringify(data.passages || []));
     var oldCount = Object.keys(prevWords).length;
 
@@ -1136,8 +1287,10 @@
       if (opts.fetchOn && (!rec.senses || !rec.senses.length)) queue.push(it.word);
     });
 
-    data.words = next;
-    if (opts.clearPassages) data.passages = [];
+    deck.words = next;
+    if (opts.clearPassages) {
+      data.passages = (data.passages || []).filter(function (p) { return p.deck !== deck.id; });
+    }
     data.meta = data.meta || {};
     data.meta.replaceSeq = (Number(data.meta.replaceSeq) || 0) + 1;   /* 让别的设备同步时按新词库重置 */
     data.meta.lastReplace = {
@@ -1147,6 +1300,7 @@
       file: snapFile || null
     };
     replaceState.last = {
+      deckId: deck.id,
       words: prevWords,
       passages: prevPassages,
       oldCount: oldCount,
@@ -1169,7 +1323,7 @@
         try {
           var f = await App.lookup.fetch(queue[i]);
           var r = App.normalizeWord(f, f.lemma);
-          var old = data.words[queue[i]];
+          var old = deck.words[queue[i]];
           if (old) {
             r.weight = old.weight || 1;
             r.mastery = old.mastery || 0;
@@ -1200,7 +1354,8 @@
 
     // 同一页面内：直接换回内存里的旧词库
     if (last) {
-      App.store.data.words = last.words;
+      var d2 = App.deck.active();
+      if (d2 && last.words) d2.words = last.words;
       App.store.data.passages = last.passages;
       if (App.store.data.meta) delete App.store.data.meta.lastReplace;
       replaceState.last = null;

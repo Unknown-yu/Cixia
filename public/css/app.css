@@ -619,3 +619,35 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .up-head .muted { font-size: 12px; }
 .up-notes { font-size: 13px; line-height: 1.65; color: var(--fg); margin: 0 0 10px; max-height: 180px; overflow: auto; }
 .up-card .btn { margin-top: 4px; }
+/* ---------- 多词库 ---------- */
+.deck-bar { display: flex; gap: 8px; align-items: center; margin: 0 0 10px; }
+.deck-chip {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px;
+  padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--card); color: var(--ink); font: inherit; cursor: pointer; text-align: left;
+}
+.deck-chip .dc-name { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deck-chip .dc-count { font-size: 12px; color: var(--muted); flex: none; }
+.deck-chip .dc-caret { margin-left: auto; color: var(--muted); font-size: 12px; flex: none; }
+.deck-list { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
+.deck-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+  padding: 11px 12px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--card); color: var(--ink); font: inherit; cursor: pointer;
+}
+.deck-row .dr-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.deck-row .dr-sub { font-size: 12px; color: var(--muted); }
+.deck-row .dr-on { font-size: 12px; font-weight: 600; color: var(--accent); flex: none; }
+.deck-row.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--card)); }
+.deck-row.busy { opacity: .55; }
+.confirm-msg { margin: 4px 0 14px; font-size: 15px; line-height: 1.55; }
+
+/* ---------- 复习卡片上的关注度 ---------- */
+.fc-meta { display: flex; gap: 10px; align-items: center; justify-content: center; margin: 6px 0 10px; font-size: 12px; }
+.wchip {
+  background: color-mix(in srgb, var(--accent) 10%, var(--card)); color: var(--accent);
+  border-radius: 999px; padding: 2px 9px; font-weight: 600;
+}
+.review-hint { font-size: 12px; color: var(--muted); text-align: center; line-height: 1.55; margin: 0 4px 8px; }
+.btn-row.center { justify-content: center; }
+.empty h3 { font-family: var(--font-serif); font-size: 19px; margin-bottom: 6px; }

@@ -1,7 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
+
+/* 一个词库（deck）= 一套独立的单词表 + 各自的关注度/熟练度。
+   结构：decks[id] = { id, name, kind: 'builtin'|'custom', note, createdAt, updatedAt, words: {lemma: word} } */
+function blankDeck(id, name, kind, note) {
+  const now = new Date().toISOString();
+  return { id, name: name || id, kind: kind || 'custom', note: note || '', createdAt: now, updatedAt: now, words: {} };
+}
 
 export function emptyState() {
   const now = new Date().toISOString();
@@ -15,8 +22,10 @@ export function emptyState() {
       aiEndpoint: '',
       syncUrl: '',
       theme: 'light',
+      activeDeck: '',
     },
-    words: {},
+    decks: {},
+    words: {}, // 仅用于兼容 v1 数据，迁移后恒为空
     passages: [],
     logs: { lookups: [], reviews: [] },
   };
@@ -43,19 +52,50 @@ export function loadState(dataDir) {
 export function normalize(s) {
   const base = emptyState();
   s = s && typeof s === 'object' ? s : {};
-  return {
+  const out = {
     ...base,
     ...s,
     schemaVersion: SCHEMA_VERSION,
     meta: { ...base.meta, ...(s.meta || {}) },
     settings: { ...base.settings, ...(s.settings || {}) },
-    words: s.words && typeof s.words === 'object' ? s.words : {},
+    decks: {},
+    words: {},
     passages: Array.isArray(s.passages) ? s.passages : [],
     logs: {
       lookups: Array.isArray(s.logs?.lookups) ? s.logs.lookups : [],
       reviews: Array.isArray(s.logs?.reviews) ? s.logs.reviews : [],
     },
   };
+
+  if (s.decks && typeof s.decks === 'object') {
+    for (const [id, d] of Object.entries(s.decks)) {
+      if (!d || typeof d !== 'object') continue;
+      const deck = blankDeck(String(d.id || id), d.name, d.kind, d.note);
+      deck.createdAt = d.createdAt || deck.createdAt;
+      deck.updatedAt = d.updatedAt || deck.updatedAt;
+      deck.words = (d.words && typeof d.words === 'object') ? d.words : {};
+      out.decks[id] = deck;
+    }
+  }
+
+  // v1 → v2：整库塞进一个"我的词库"
+  const legacyWords = (s.words && typeof s.words === 'object') ? s.words : {};
+  if (!out.decks.mine && Object.keys(legacyWords).length) {
+    const deck = blankDeck('mine', s.meta?.legacyDeckName || '我的词库', 'custom', '从旧版升级');
+    deck.words = legacyWords;
+    out.decks.mine = deck;
+  }
+
+  // 短文归属：没有 deck 的归到第一个词库（通常是"我的词库"）
+  const fallbackDeck = out.decks.mine ? 'mine' : (Object.keys(out.decks)[0] || '');
+  out.passages = out.passages.map((p) => (p && typeof p === 'object' ? { ...p, deck: p.deck || fallbackDeck } : p));
+
+  // 当前词库：无效就落到第一个
+  const ids = Object.keys(out.decks);
+  if (!out.settings.activeDeck || !out.decks[out.settings.activeDeck]) {
+    out.settings.activeDeck = ids[0] || '';
+  }
+  return out;
 }
 
 let lastBackupDay = '';
@@ -82,10 +122,16 @@ export function saveState(dataDir, state) {
   return state;
 }
 
-function newer(a, b) {
-  const ta = Date.parse(a?.updatedAt || 0) || 0;
-  const tb = Date.parse(b?.updatedAt || 0) || 0;
-  return tb > ta ? b : a;
+/** 词库里的词数（各库求和），给接口返回用 */
+export function countWords(state) {
+  let n = 0;
+  for (const d of Object.values(state?.decks || {})) n += Object.keys(d.words || {}).length;
+  return n;
+}
+
+export function activeDeck(state) {
+  const id = state?.settings?.activeDeck;
+  return (id && state.decks?.[id]) || null;
 }
 
 function ts(x) {
@@ -145,14 +191,32 @@ function mergeWord(wa, wb) {
   };
 }
 
-export function mergeStates(a, b) {
-  a = normalize(a);
-  b = normalize(b);
-  const words = { ...a.words };
-  for (const [k, wb] of Object.entries(b.words)) {
+function mergeDeck(da, db) {
+  const base = ts(da) >= ts(db) ? da : db;
+  const other = base === da ? db : da;
+  const words = { ...da.words };
+  for (const [k, wb] of Object.entries(db.words || {})) {
     const wa = words[k];
     if (!wa) { words[k] = wb; continue; }
     words[k] = mergeWord(wa, wb);
+  }
+  return {
+    ...other,
+    ...base,
+    words,
+    createdAt: [da.createdAt, db.createdAt].filter(Boolean).sort()[0] || base.createdAt,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function mergeStates(a, b) {
+  a = normalize(a);
+  b = normalize(b);
+
+  const decks = { ...a.decks };
+  for (const [id, db] of Object.entries(b.decks)) {
+    const da = decks[id];
+    decks[id] = da ? mergeDeck(da, db) : db;
   }
 
   const byId = new Map();
@@ -182,12 +246,17 @@ export function mergeStates(a, b) {
   }
   reviews.sort((x, y) => String(y.at).localeCompare(String(x.at)));
 
-  return normalize({
+  const merged = normalize({
     ...a,
     settings: { ...b.settings, ...a.settings },
-    words,
+    decks,
     passages,
     logs: { lookups: lookups.slice(0, 5000), reviews: reviews.slice(0, 5000) },
     meta: { ...a.meta, updatedAt: new Date().toISOString() },
   });
+  // 本地（a）当前选中的词库优先保留
+  if (a.settings.activeDeck && merged.decks[a.settings.activeDeck]) {
+    merged.settings.activeDeck = a.settings.activeDeck;
+  }
+  return merged;
 }

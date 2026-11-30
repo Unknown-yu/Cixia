@@ -6,7 +6,7 @@
   var NB = global.NativeBridge || null;
 
   App.platform = NB ? 'android' : 'web';
-  App.version = '0.1.5';
+  App.version = '0.2.0';
 
   /* ---------------- 工具 ---------------- */
   var U = App.util = {
@@ -140,10 +140,18 @@
     return out;
   }
 
+  function emptyDeck(id, name, kind, note) {
+    var t = U.now();
+    return {
+      id: id, name: name || id, kind: kind || 'custom', note: note || '',
+      createdAt: t, updatedAt: t, words: {},
+    };
+  }
+
   function emptyState() {
     var t = U.now();
     return {
-      schemaVersion: 1,
+      schemaVersion: 2,
       meta: { createdAt: t, updatedAt: t, deviceId: App.platform },
       settings: {
         dailyWords: 15,
@@ -153,8 +161,9 @@
         aiEndpoint: '',
         syncUrl: '',
         theme: 'light',
+        activeDeck: '',
       },
-      words: {},
+      decks: { default: emptyDeck('default', '我的词库', 'custom', '') },
       passages: [],
       logs: { lookups: [], reviews: [] },
     };
@@ -215,6 +224,22 @@
     flush: function () {
       clearTimeout(Store._timer);
       if (!Store.data || Store.frozen) return Promise.resolve();
+      /* 串行化：上一次 PUT 未回来时先标记，等它完成后再合并成一次写，
+         否则连续 save(true) 会带同一个 baseRev 撞 409 */
+      if (Store._inflight) { Store._dirty = true; return Store._inflight; }
+      var p = Store._flushNow().then(function (r) {
+        Store._inflight = null;
+        if (Store._dirty) { Store._dirty = false; return Store.flush(); }
+        return r;
+      }, function (e) {
+        Store._inflight = null;
+        throw e;
+      });
+      Store._inflight = p;
+      return p;
+    },
+
+    _flushNow: function () {
       var json = JSON.stringify(Store.data);
       if (NB) {
         try { NB.writeState(json); } catch (e) { console.error(e); }
@@ -260,11 +285,14 @@
         if (r.status !== 200) throw new Error('同步失败（HTTP ' + r.status + '）');
         var j = {};
         try { j = JSON.parse(r.body); } catch (e) { throw new Error('返回数据无法解析'); }
-        if (!j.state || !j.state.words) throw new Error('返回数据缺少词库');
+        if (!j.state || !j.state.decks) throw new Error('返回数据缺少词库');
         var merged = normalizeState(j.state);
-        App.store.data.words = merged.words;
+        App.store.data.decks = merged.decks;
         App.store.data.passages = merged.passages;
         App.store.data.logs = merged.logs;
+        if (merged.settings && merged.settings.activeDeck && App.store.data.decks[merged.settings.activeDeck]) {
+          App.store.data.settings.activeDeck = merged.settings.activeDeck;
+        }
         if (merged.meta) {
           App.store.data.meta.replaceSeq = merged.meta.replaceSeq;
           App.store.data.meta.updatedAt = merged.meta.updatedAt;
@@ -391,19 +419,225 @@
     },
   };
 
+  /* ---------------- 确认框（Android WebView 里 window.confirm 不可靠） ---------------- */
+  App.confirm = function (message, okText, danger) {
+    return new Promise(function (resolve) {
+      var done = false;
+      function fin(v) { if (!done) { done = true; resolve(v); } }
+      var html = '<div class="peek-head"><h3>请确认</h3><button class="close" data-cf="no">✕</button></div>' +
+        '<p class="confirm-msg">' + U.esc(message) + '</p>' +
+        '<div class="btn-row"><button class="btn" data-cf="no">取消</button>' +
+        '<button class="btn ' + (danger ? 'danger' : 'primary') + '" data-cf="yes">' + U.esc(okText || '确定') + '</button></div>';
+      App.sheet(html, function (root) {
+        root.addEventListener('click', function (e) {
+          var b = e.target.closest('[data-cf]');
+          if (!b) return;
+          var yes = b.getAttribute('data-cf') === 'yes';
+          fin(yes);
+          App.closeSheet();
+        });
+      });
+    });
+  };
+
+  /* ---------------- 多词库 ---------------- */
+  var BUILTIN_META = [
+    { id: 'cet4', name: '四级', note: 'CET-4 大纲词' },
+    { id: 'cet6', name: '六级', note: 'CET-6 大纲词' },
+    { id: 'kaoyan', name: '考研', note: '考研大纲词' }
+  ];
+
+  App.deck = {
+    builtinMeta: BUILTIN_META,
+
+    /* 内置词库数据（decks-data.js，按需加载一次） */
+    loadBuiltinData: function () {
+      if (global.BUILTIN_DECKS && global.BUILTIN_DECKS.length) return Promise.resolve(true);
+      if (App.deck._loading) return App.deck._loading;
+      App.deck._loading = new Promise(function (resolve) {
+        var s = document.createElement('script');
+        s.src = 'js/decks-data.js?v=2';
+        s.onload = function () { resolve(!!(global.BUILTIN_DECKS && global.BUILTIN_DECKS.length)); };
+        s.onerror = function () { resolve(false); };
+        document.head.appendChild(s);
+      });
+      return App.deck._loading;
+    },
+
+    list: function () {
+      var st = Store.data;
+      if (!st) return [];
+      var out = [];
+      Object.keys(st.decks).forEach(function (id) {
+        var d = st.decks[id];
+        var isBuiltin = BUILTIN_META.some(function (b) { return b.id === id; });
+        out.push({
+          id: id, name: d.name, kind: d.kind || (isBuiltin ? 'builtin' : 'custom'),
+          note: d.note || '', count: Object.keys(d.words).length,
+          ready: true, active: id === App.deck.activeId(),
+        });
+      });
+      BUILTIN_META.forEach(function (b) {
+        if (st.decks[b.id]) return;
+        out.push({ id: b.id, name: b.name, kind: 'builtin', note: b.note, count: 0, ready: false, active: false });
+      });
+      return out;
+    },
+
+    activeId: function () {
+      var st = Store.data;
+      if (!st) return '';
+      var id = st.settings && st.settings.activeDeck;
+      if (id && st.decks[id]) return id;
+      return Object.keys(st.decks)[0] || '';
+    },
+
+    active: function () {
+      var st = Store.data;
+      var id = App.deck.activeId();
+      return (st && st.decks[id]) || null;
+    },
+
+    count: function (id) {
+      var st = Store.data;
+      var d = st && st.decks && st.decks[id || App.deck.activeId()];
+      return d ? Object.keys(d.words).length : 0;
+    },
+
+    /* 内置词库第一次被选中时才落地成真正的词库，避免一开始就占几 MB */
+    materialize: function (id) {
+      var st = Store.data;
+      if (!st) return Promise.reject(new Error('数据还没加载'));
+      if (st.decks[id]) return Promise.resolve(st.decks[id]);
+      return App.deck.loadBuiltinData().then(function (ok) {
+        if (!ok) throw new Error('内置词库文件加载失败');
+        var src = null;
+        (global.BUILTIN_DECKS || []).forEach(function (d) { if (d.id === id) src = d; });
+        if (!src) throw new Error('找不到内置词库 ' + id);
+        var deck = emptyDeck(id, src.name, 'builtin', src.note || '');
+        src.raw.split('\n').forEach(function (line) {
+          if (!line) return;
+          var i = line.indexOf('|');
+          if (i <= 0) return;
+          var lemma = line.slice(0, i).trim();
+          var gloss = line.slice(i + 1).trim();
+          if (!lemma) return;
+          var k = W.key(lemma);
+          if (deck.words[k]) return;
+          var w = blankWord(lemma);
+          w.senses = gloss ? [{ pos: '', cn: gloss, en: '' }] : [];
+          w.source = 'builtin';
+          deck.words[k] = w;
+        });
+        st.decks[id] = deck;
+        return deck;
+      });
+    },
+
+    switchTo: function (id) {
+      var st = Store.data;
+      if (!st) return Promise.reject(new Error('数据还没加载'));
+      if (st.settings.activeDeck === id && st.decks[id]) return Promise.resolve(App.deck.count(id));
+      return App.deck.materialize(id).then(function () {
+        st.settings.activeDeck = id;
+        return Store.save(true);
+      }).then(function () { return App.deck.count(id); });
+    },
+
+    create: function (name) {
+      var st = Store.data;
+      if (!st) return null;
+      var id = 'd' + U.uid();
+      st.decks[id] = emptyDeck(id, String(name || '新词库').trim().slice(0, 24) || '新词库', 'custom', '');
+      st.settings.activeDeck = id;
+      Store.save(true);
+      return st.decks[id];
+    },
+
+    rename: function (id, name) {
+      var st = Store.data;
+      if (!st || !st.decks[id]) return false;
+      var n = String(name || '').trim().slice(0, 24);
+      if (!n) return false;
+      st.decks[id].name = n;
+      st.decks[id].updatedAt = U.now();
+      Store.save(true);
+      return true;
+    },
+
+    remove: function (id) {
+      var st = Store.data;
+      if (!st || !st.decks[id]) return false;
+      if (Object.keys(st.decks).length <= 1) return false;
+      delete st.decks[id];
+      if (st.settings.activeDeck === id) st.settings.activeDeck = Object.keys(st.decks)[0];
+      st.passages = (st.passages || []).filter(function (p) { return p.deck !== id; });
+      Store.save(true);
+      return true;
+    },
+
+    /* 只返回当前词库的短文 */
+    passages: function () {
+      var st = Store.data;
+      if (!st) return [];
+      var id = App.deck.activeId();
+      return (st.passages || []).filter(function (p) { return p.deck === id; });
+    },
+  };
   function normalizeState(j) {
     var base = emptyState();
     j = j && typeof j === 'object' ? j : {};
     var s = Object.assign({}, base, j);
     s.meta = Object.assign({}, base.meta, j.meta || {});
     s.settings = Object.assign({}, base.settings, j.settings || {});
-    s.words = {};
-    if (j.words && typeof j.words === 'object') {
-      Object.keys(j.words).forEach(function (k) {
-        s.words[k] = normalizeWord(j.words[k], k);
+    s.schemaVersion = 2;
+
+    /* 词库：v2 起 state.decks 是唯一来源；v1 的 state.words 迁移成「我的词库」 */
+    s.decks = {};
+    if (j.decks && typeof j.decks === 'object') {
+      Object.keys(j.decks).forEach(function (id) {
+        var d = j.decks[id] || {};
+        var deck = {
+          id: id,
+          name: String(d.name || id).slice(0, 40),
+          kind: d.kind === 'builtin' ? 'builtin' : 'custom',
+          note: String(d.note || ''),
+          createdAt: d.createdAt || U.now(),
+          updatedAt: d.updatedAt || U.now(),
+          origin: d.origin || '',
+          words: {},
+        };
+        if (d.words && typeof d.words === 'object') {
+          Object.keys(d.words).forEach(function (k) {
+            var rec = d.words[k] || {};
+            deck.words[k] = normalizeWord(rec, rec.lemma || k);
+          });
+        }
+        s.decks[id] = deck;
       });
     }
-    s.passages = Array.isArray(j.passages) ? j.passages : [];
+    if (!Object.keys(s.decks).length) {
+      var m = j.words && typeof j.words === 'object' ? j.words : {};
+      if (Object.keys(m).length) {
+        var mine = emptyDeck('mine', '我的词库', 'custom', '从旧版升级');
+        Object.keys(m).forEach(function (k) {
+          var rec = m[k] || {};
+          mine.words[k] = normalizeWord(rec, rec.lemma || k);
+        });
+        s.decks.mine = mine;
+      }
+    }
+    if (!Object.keys(s.decks).length) s.decks.default = emptyDeck('default', '我的词库', 'custom', '');
+    delete s.words;
+
+    var ids = Object.keys(s.decks);
+    if (!s.decks[s.settings.activeDeck]) s.settings.activeDeck = ids[0];
+
+    s.passages = Array.isArray(j.passages) ? j.passages.map(function (p) {
+      p = p || {};
+      if (!p.deck || !s.decks[p.deck]) p.deck = s.settings.activeDeck;
+      return p;
+    }) : [];
     s.logs = {
       lookups: Array.isArray(j.logs && j.logs.lookups) ? j.logs.lookups : [],
       reviews: Array.isArray(j.logs && j.logs.reviews) ? j.logs.reviews : [],
@@ -416,17 +650,26 @@
     try { return normalizeState(JSON.parse(raw)); } catch (e) { return emptyState(); }
   }
 
+  /* 当前词库的 word 集合（所有读写都走这里） */
+  function deckWords() {
+    var st = Store.data;
+    if (!st) return {};
+    var d = st.decks && st.decks[st.settings && st.settings.activeDeck];
+    return (d && d.words) || {};
+  }
+  App.deckWords = deckWords;
+
   /* ---------------- 词库操作 ---------------- */
   var W = App.words = {
     key: function (lemma) { return String(lemma || '').trim().toLowerCase(); },
 
     get: function (lemma) {
-      return Store.data ? Store.data.words[W.key(lemma)] || null : null;
+      return Store.data ? deckWords()[W.key(lemma)] || null : null;
     },
 
     all: function () {
       if (!Store.data) return [];
-      return Object.keys(Store.data.words).map(function (k) { return Store.data.words[k]; });
+      return Object.keys(deckWords()).map(function (k) { return deckWords()[k]; });
     },
 
     put: function (rec) {
@@ -434,7 +677,7 @@
       var k = W.key(rec.lemma);
       rec.lemma = String(rec.lemma).trim();
       rec.updatedAt = U.now();
-      Store.data.words[k] = rec;
+      deckWords()[k] = rec;
       Store.save();
       return rec;
     },
@@ -461,7 +704,7 @@
 
     remove: function (lemma) {
       if (!Store.data) return;
-      delete Store.data.words[W.key(lemma)];
+      delete deckWords()[W.key(lemma)];
       Store.save();
     },
 

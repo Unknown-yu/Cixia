@@ -93,9 +93,15 @@
   });
 
   /* ---------- 首启：内置词包 ---------- */
+  /* 只在「全新安装」时灌一次：状态里只有 default 词库、它是空的、且从未灌过。
+     用户自己新建的空白词库永远不该被自动填充。 */
   function seedIfEmpty() {
     var list = global.STARTER_WORDS;
     if (!list || !list.length) return;
+    var st = App.store.data;
+    if (!st) return;
+    if (st.meta && st.meta.seededAt) return;
+    if (Object.keys(st.decks || {}).length !== 1) return;
     if (App.words.all().length) return;
     list.forEach(function (s) {
       if (!s || !s.lemma || App.words.get(s.lemma)) return;
@@ -108,6 +114,8 @@
       w.source = 'starter';
       App.words.put(w);
     });
+    st.meta = st.meta || {};
+    st.meta.seededAt = U.now();
     App.store.save(true);
     U.toast('已载入内置词包 ' + list.length + ' 词', 2600);
   }
