@@ -8,6 +8,7 @@ tmp/
 
 # 构建产物（APK 请走 GitHub Releases，别提交）
 dist/
+apk/
 android/build/
 android/gen/
 
