@@ -5,6 +5,24 @@
 
 （仓库：<https://github.com/Unknown-yu/cixia> · 作者：[@Unknown-yu](https://github.com/Unknown-yu)）
 
+## 简介 · About
+
+**中文**
+
+词匣是一个本地优先的英语单词工具，核心是「关注度法则」：每个词带一个权重——查一次 +1；复习时**忘记 +2、模糊 +1、认识 −1、熟练 −2**。越没记牢的词关注度越高、出现越频繁（抽查、分组、AI 短文）；记住的词自动降频，节奏跟着遗忘曲线走。
+
+查过的词自动入库。AI 用你自己的词写 120–160 词短文，把**原词（实心底）、词形变化（虚线）、派生词（点线）** 分三层标出，点一下看释义。分组页按拼写、读音、释义、词根词缀聚类。可选内置四级/六级/考研词库，也可自建空白库导入词表。
+
+电脑与安卓共用一套界面、一份数据，同 WiFi 一键同步，不依赖账号或云。
+
+**English**
+
+CiXia is a local-first vocabulary app built around one rule: **attention weight**. Every word carries a weight—looking it up adds 1; in review, *Forgotten +2, Vague +1, Known −1, Fluent −2*. The shakier a word, the heavier it gets, so it resurfaces more often in quizzes, clusters, and AI passages; words you know fade back on their own.
+
+Looked-up words enter your library automatically. The AI writes a 120–160 word passage from your own words, marking **base forms, inflections, and derivatives** in three layers—tap for meaning. A grouping view clusters words by spelling, sound, sense, and shared roots, with affix explanations. Start from built-in CET-4/6 or postgraduate decks, or an empty deck of your own.
+
+Desktop and Android share one UI and one dataset, syncing over your LAN—no account, no cloud.
+
 ## 它能做什么
 
 | 需求 | 实现 |
