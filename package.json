@@ -1,0 +1,21 @@
+{
+  "name": "cixia-vocab",
+  "version": "0.1.5",
+  "private": true,
+  "type": "module",
+  "description": "词匣 · 单词查询与复习（本地优先，电脑 + 安卓）",
+  "license": "MIT",
+  "author": "Unknown-yu",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Unknown-yu/cixia.git"
+  },
+  "keywords": ["vocabulary", "english", "flashcards", "android", "webview"],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "build:apk": "powershell -ExecutionPolicy Bypass -File android/build.ps1"
+  }
+}

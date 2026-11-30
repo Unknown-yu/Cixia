@@ -1,0 +1,97 @@
+# 词匣 · CiXia
+
+> 本地优先的英语单词查询与复习工具：**电脑端 Node 服务 + 安卓 WebView 壳，同一套界面、同一份数据**。
+> 查词即入库，词库里的词会以「高亮 + 分组 + 抽查 + 短文」的方式反复出现。
+
+（仓库：<https://github.com/Unknown-yu/cixia> · 作者：[@Unknown-yu](https://github.com/Unknown-yu)）
+
+## 它能做什么
+
+| 需求 | 实现 |
+|---|---|
+| 用词库里的词组成短文阅读 | 阅读页「AI 生成短文」：自动挑高关注度的词、生成 120–160 词短文，词形变化也算命中 |
+| 把形近/音近/义近义反/同根词集中记忆 | 「分组」页自动聚类：形近、音近、义近/义反、同根词缀（含前缀/词根/后缀讲解）、易混辨析 |
+| 查词入词库，查一次权数 +1 | 顶栏搜索；已存在则关注度 +1，不存在则联网抓取后入库；权数越高越常出现在短文与抽查里 |
+| 文中区分库内词 | 三层高亮：**实心底 = 原词**、**虚线 = 词形变化**、**点线 = 派生词**（如 ambiguity ↔ ambiguous） |
+| 预留升级空间 | 无构建步骤、模块化 JS；加功能只需新增文件 + 一行 `<script>`；`docs/设计.md` 写了扩展姿势 |
+| 随时能问到 AI | 右上角 ✦ 打开「AI 助教」抽屉，带着当前词和词库上下文对话（DeepSeek） |
+
+## 截图
+
+| 词库 | 词条 |
+|---|---|
+| ![词库](docs/screenshots/library.png) | ![词条](docs/screenshots/word.png) |
+
+| 分组 | 阅读（三层高亮） |
+|---|---|
+| ![分组](docs/screenshots/groups.png) | ![阅读](docs/screenshots/reading.png) |
+
+
+## 快速开始（电脑版）
+
+需要 **Node.js 18+**。
+
+```bash
+# 方式一：双击 启动电脑版.bat（会开浏览器到 http://127.0.0.1:5178）
+# 方式二：命令行
+node server.mjs
+```
+
+首次打开浏览器访问 <http://127.0.0.1:5178>，会提示载入内置示例词包（654 词）。
+数据保存在 `data/vocab-state.json`，每天自动备份到 `data/backups/`。
+
+## 安卓版
+
+- 安装 `CiXia-<version>.apk`（从 [Releases](https://github.com/Unknown-yu/cixia/releases) 下载）；
+- 手机端数据存在 App 私有目录，和电脑端通过 **同一 WiFi 下的同步** 互通：
+  「我 → 电脑 ↔ 手机同步」填电脑地址（形如 `http://192.168.1.5:5178`），三种模式任选：
+  **电脑 → 手机**（换成电脑词库）、**手机 → 电脑**（换成手机词库）、**词库合并**（并集）。
+
+## 自己构建 APK
+
+需要 **JDK 21** + **Android SDK**（`platform-tools`、`platforms;android-34`、`build-tools;36.0.0`）。
+
+```powershell
+# SDK / JDK 用参数或环境变量指定（不指定则用本机默认路径）
+$env:ANDROID_SDK_ROOT = "$env:LOCALAPPDATA\Android\Sdk"
+$env:JAVA_HOME        = "C:\Program Files\Microsoft\jdk-21"
+powershell -ExecutionPolicy Bypass -File android\build.ps1
+# 产物：dist\CiXia-<version>.apk
+```
+
+> 首次构建会自动生成签名密钥 `android/cihexia.keystore`（口令走 `CIXIA_KS_PASS`，本机可使用 Windows DPAPI 加密的口令文件）。
+> **它已在 `.gitignore` 里，不要提交**；丢了就无法覆盖升级已安装的 App。
+
+## 数据与隐私
+
+- 所有词库、笔记、复习记录都在本地：电脑是 `data/vocab-state.json`，手机是 App 私有存储；
+- 联网只做两件事：查词（有道公开接口 / dictionaryapi.dev）、问 AI（DeepSeek，需自己填 Key 或复用本机 DSH 凭据）；
+- `data/`、`tmp/`、`dist/`、签名密钥都不在仓库里。
+
+## 目录结构
+
+```
+server.mjs            电脑端 HTTP 服务（静态页 + /api/state /api/sync /api/ai /api/update …）
+src/state.mjs         状态读写、每日备份、合并策略
+public/               前端（无构建，classic script）
+  index.html
+  css/app.css
+  js/core.js          存储 / 网络 / 路由 / 同步 / 版本检查
+  js/forms.js         词形变化 + 派生词匹配
+  js/affixes.js       前缀 / 后缀 / 词根表
+  js/groups.js        五种分组算法
+  js/lookup.js        有道 / dictionaryapi 解析
+  js/pages.js         各页面渲染
+  js/ai.js            AI 助教抽屉
+  js/starter.js       内置示例词包
+android/              WebView 壳（Java）+ build.ps1（无 Gradle 打包）
+docs/设计.md           架构、数据模型、扩展指南
+```
+
+## 版本更新
+
+「我 → 关于 → 检查更新」会读本仓库最新的 Release：有新版就显示版本号、更新说明和「打开发布页下载」。
+
+## 许可
+
+[MIT](LICENSE) © 2026 Unknown-yu

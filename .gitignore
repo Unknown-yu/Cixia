@@ -1,0 +1,24 @@
+# 依赖与运行时
+node_modules/
+package-lock.json
+
+# 个人数据（词库、备份、日志）—— 绝不入库
+data/
+tmp/
+
+# 构建产物（APK 请走 GitHub Releases，别提交）
+dist/
+android/build/
+android/gen/
+
+# 签名密钥：一旦泄露别人就能冒充你发版
+*.keystore
+*.jks
+*.p12
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

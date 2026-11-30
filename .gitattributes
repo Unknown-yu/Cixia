@@ -1,0 +1,21 @@
+# 默认按文本处理，自动识别二进制
+* text=auto eol=lf
+
+# Windows 脚本必须是 CRLF，否则 cmd.exe 会把整行拆错（踩过这个坑）
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# 其它脚本保持 LF
+*.sh  text eol=lf
+*.mjs text eol=lf
+*.js  text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+
+# 二进制
+*.png  binary
+*.jpg  binary
+*.ico  binary
+*.apk  binary
+*.keystore binary

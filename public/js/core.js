@@ -1,0 +1,546 @@
+/* 词匣 · 核心：平台适配、状态存储、工具函数 */
+(function (global) {
+  'use strict';
+
+  var App = global.App = global.App || {};
+  var NB = global.NativeBridge || null;
+
+  App.platform = NB ? 'android' : 'web';
+  App.version = '0.1.5';
+
+  /* ---------------- 工具 ---------------- */
+  var U = App.util = {
+    $: function (sel, root) { return (root || document).querySelector(sel); },
+    $$: function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); },
+    esc: function (s) {
+      return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    },
+    now: function () { return new Date().toISOString(); },
+    today: function () { var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); },
+    debounce: function (fn, ms) {
+      var t = null;
+      return function () {
+        var args = arguments, self = this;
+        clearTimeout(t);
+        t = setTimeout(function () { fn.apply(self, args); }, ms || 300);
+      };
+    },
+    uid: function () { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); },
+    clamp: function (n, a, b) { return Math.max(a, Math.min(b, n)); },
+    dateShort: function (iso) {
+      if (!iso) return '';
+      var d = new Date(iso);
+      if (isNaN(d)) return '';
+      var diff = (Date.now() - d.getTime()) / 86400000;
+      if (diff < 1) return '今天';
+      if (diff < 2) return '昨天';
+      if (diff < 7) return Math.floor(diff) + ' 天前';
+      return (d.getMonth() + 1) + '月' + d.getDate() + '日';
+    },
+    toast: function (msg, ms) {
+      var t = U.$('#toast');
+      if (!t) return;
+      t.textContent = msg;
+      t.classList.add('show');
+      clearTimeout(U._tt);
+      U._tt = setTimeout(function () { t.classList.remove('show'); }, ms || 1800);
+    },
+    stripTags: function (html) {
+      return String(html || '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+    },
+  };
+
+  /* ---------------- 网络 ---------------- */
+  var seq = 0;
+  var waiters = {};
+
+  App._netCallback = function (id, status, body) {
+    var w = waiters[id];
+    if (!w) return;
+    delete waiters[id];
+    if (status <= 0) w.reject(new Error(body || 'network error'));
+    else w.resolve({ status: status, body: body });
+  };
+
+  App.net = {
+    isAndroid: function () { return !!NB; },
+    send: function (method, url, headers, body) {
+      if (NB) {
+        return new Promise(function (resolve, reject) {
+          var id = ++seq;
+          waiters[id] = { resolve: resolve, reject: reject };
+          try {
+            if (NB.request) NB.request(id, method, url, JSON.stringify(headers || {}), body == null ? null : String(body));
+            else NB.httpGet(id, url, JSON.stringify(headers || {}));
+          } catch (e) {
+            delete waiters[id];
+            reject(e);
+          }
+        });
+      }
+      var opt = { method: method, headers: headers || {} };
+      if (body != null) opt.body = body;
+      return fetch(url, opt).then(function (r) {
+        return r.text().then(function (t) { return { status: r.status, body: t }; });
+      });
+    },
+    get: function (url, headers) {
+      if (NB) return App.net.send('GET', url, headers, null);
+      return fetch('/api/proxy?url=' + encodeURIComponent(url), { headers: headers || {} })
+        .then(function (r) { return r.text().then(function (t) { return { status: r.status, body: t }; }); });
+    },
+    getJSON: function (url, headers) {
+      return App.net.get(url, headers).then(function (r) {
+        if (r.status !== 200) throw new Error('HTTP ' + r.status);
+        try { return JSON.parse(r.body); } catch (e) { throw new Error('返回数据无法解析'); }
+      });
+    },
+  };
+
+  /* ---------------- 状态 ---------------- */
+  function blankWord(lemma) {
+    var t = U.now();
+    return {
+      lemma: lemma,
+      phonetic: { uk: '', us: '' },
+      senses: [],
+      forms: [],
+      relations: [],
+      phrases: [],
+      exam: [],
+      etymology: '',
+      mnemonic: '',
+      confusables: [],
+      weight: 1,
+      mastery: 0,
+      nextReview: null,
+      notes: '',
+      tags: [],
+      source: 'lookup',
+      lookupCount: 0,
+      lastLookupAt: null,
+      createdAt: t,
+      updatedAt: t,
+    };
+  }
+
+  function normalizeWord(w, lemma) {
+    var base = blankWord(lemma || w.lemma);
+    var out = Object.assign({}, base, w || {});
+    out.lemma = String(out.lemma || lemma || '').trim();
+    out.weight = Number(out.weight) || 1;
+    out.mastery = Number(out.mastery) || 0;
+    out.lookupCount = Number(out.lookupCount) || 0;
+    ['senses', 'forms', 'relations', 'phrases', 'exam', 'confusables', 'tags'].forEach(function (k) {
+      if (!Array.isArray(out[k])) out[k] = [];
+    });
+    if (!out.phonetic || typeof out.phonetic !== 'object') out.phonetic = { uk: '', us: '' };
+    return out;
+  }
+
+  function emptyState() {
+    var t = U.now();
+    return {
+      schemaVersion: 1,
+      meta: { createdAt: t, updatedAt: t, deviceId: App.platform },
+      settings: {
+        dailyWords: 15,
+        dailyPassages: 1,
+        highlightMode: 'all',
+        autoSpeech: false,
+        aiEndpoint: '',
+        syncUrl: '',
+        theme: 'light',
+      },
+      words: {},
+      passages: [],
+      logs: { lookups: [], reviews: [] },
+    };
+  }
+
+  var Store = App.store = {
+    data: null,
+    _timer: null,
+    _loading: null,
+    frozen: false,
+    baseRev: 0,
+
+    load: function () {
+      if (Store._loading) return Store._loading;
+      Store._loading = (function () {
+        if (NB) {
+          var raw = null;
+          try { raw = NB.readState(); } catch (e) { raw = null; }
+          Store.data = parseState(raw);
+          return Promise.resolve(Store.data);
+        }
+        return fetch('/api/state', { cache: 'no-store' })
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            Store.data = normalizeState(j);
+            Store.baseRev = Number((Store.data.meta && Store.data.meta.rev) || 0);
+            return Store.data;
+          })
+          .catch(function () { Store.data = emptyState(); return Store.data; });
+      })();
+      return Store._loading;
+    },
+
+    /* 别的页面/设备改过数据时，重新拉一遍，避免拿旧数据把新数据覆盖掉 */
+    refresh: function () {
+      if (NB || Store.frozen || !Store.data) return Promise.resolve(false);
+      return fetch('/api/state', { cache: 'no-store' })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          var rv = Number((j.meta && j.meta.rev) || 0);
+          if (!rv || rv === Store.baseRev) return false;
+          Store.data = normalizeState(j);
+          Store.baseRev = rv;
+          if (App.router) App.router.render();
+          return true;
+        })
+        .catch(function () { return false; });
+    },
+
+    save: function (immediate) {
+      if (!Store.data || Store.frozen) return;
+      Store.data.meta.updatedAt = U.now();
+      if (immediate) return Store.flush();
+      clearTimeout(Store._timer);
+      Store._timer = setTimeout(function () { Store.flush(); }, 500);
+    },
+
+    flush: function () {
+      clearTimeout(Store._timer);
+      if (!Store.data || Store.frozen) return Promise.resolve();
+      var json = JSON.stringify(Store.data);
+      if (NB) {
+        try { NB.writeState(json); } catch (e) { console.error(e); }
+        return Promise.resolve();
+      }
+      var rev = Store.baseRev;
+      return fetch('/api/state', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', 'x-base-rev': String(rev || 0) },
+        body: json,
+      }).then(function (r) {
+        if (r.status === 409) {
+          U.toast('数据已被其他页面更新，正在重新载入…', 2600);
+          Store.frozen = true;
+          setTimeout(function () { location.reload(); }, 900);
+          return null;
+        }
+        return r.json().then(function (j) {
+          if (j && j.rev) Store.baseRev = Number(j.rev);
+          return j;
+        });
+      }).catch(function (e) { console.error('save failed', e); });
+    },
+  };
+
+  /* ---------------- 电脑↔手机同步 ---------------- */
+  App.sync = {
+    base: function () {
+      var s = (App.store.data && App.store.data.settings) || {};
+      return String(s.syncUrl || '').trim().replace(/\/+$/, '');
+    },
+    run: function (mode) {
+      mode = mode || 'merge';
+      var base = App.sync.base();
+      if (!base) return Promise.reject(new Error('还没有填电脑端地址'));
+      if (!/^https?:\/\//.test(base)) return Promise.reject(new Error('地址要以 http:// 开头'));
+      /* 先等本地保存落盘（它会刷新 baseRev），否则同步后紧接着的保存会拿到过期的 rev 被 409 拒掉 */
+      var prep = Promise.resolve(App.store.flush()).catch(function () {});
+      return prep.then(function () {
+        return App.net.send('POST', base + '/api/sync', { 'content-type': 'application/json' },
+          JSON.stringify({ state: App.store.data, mode: mode }));
+      }).then(function (r) {
+        if (r.status !== 200) throw new Error('同步失败（HTTP ' + r.status + '）');
+        var j = {};
+        try { j = JSON.parse(r.body); } catch (e) { throw new Error('返回数据无法解析'); }
+        if (!j.state || !j.state.words) throw new Error('返回数据缺少词库');
+        var merged = normalizeState(j.state);
+        App.store.data.words = merged.words;
+        App.store.data.passages = merged.passages;
+        App.store.data.logs = merged.logs;
+        if (merged.meta) {
+          App.store.data.meta.replaceSeq = merged.meta.replaceSeq;
+          App.store.data.meta.updatedAt = merged.meta.updatedAt;
+          /* 服务端在同步时已经 commit，rev 变了；这里必须跟上，否则紧接着的保存会被 409 拒绝 */
+          if (merged.meta.rev) {
+            App.store.data.meta.rev = merged.meta.rev;
+            App.store.baseRev = Number(merged.meta.rev) || 0;
+          }
+        }
+        App.store.save(true);
+        return { words: Object.keys(merged.words).length, reset: !!j.reset, mode: mode };
+      });
+    },
+  };
+
+  /* ---------------- 版本检查 / 打开链接 ---------------- */
+  App.update = {
+    repo: 'Unknown-yu/cixia',
+    _cmp: function (a, b) {
+      var pa = String(a || '').replace(/^v/i, '').split('.');
+      var pb = String(b || '').replace(/^v/i, '').split('.');
+      for (var i = 0; i < 3; i++) {
+        var x = Number(pa[i] || 0) || 0;
+        var y = Number(pb[i] || 0) || 0;
+        if (x !== y) return x > y ? 1 : -1;
+      }
+      return 0;
+    },
+    _pick: function (j) {
+      if (!j) return null;
+      /* 服务端 /api/update 的扁平形状 */
+      if (j.tag !== undefined) {
+        return {
+          tag: j.tag, notes: j.notes, url: j.url, publishedAt: j.publishedAt,
+          asset: j.asset || (j.assets && j.assets.length ? j.assets[0] : null),
+        };
+      }
+      /* GitHub 原始形状（手机直连时） */
+      var assets = (j.assets || []).map(function (a) {
+        return { name: a.name, size: a.size, url: a.browser_download_url };
+      });
+      var apk = null;
+      for (var i = 0; i < assets.length; i++) {
+        if (/\.apk$/i.test(assets[i].name)) { apk = assets[i]; break; }
+      }
+      return { tag: j.tag_name, notes: j.body, url: j.html_url, publishedAt: j.published_at, asset: apk || assets[0] || null };
+    },
+    check: function () {
+      var repo = App.update.repo;
+      var url = NB
+        ? 'https://api.github.com/repos/' + repo + '/releases/latest'
+        : '/api/update?repo=' + encodeURIComponent(repo);
+      return App.net.send('GET', url, { accept: 'application/vnd.github+json' }, null).then(function (r) {
+        var j = null;
+        try { j = JSON.parse(r.body); } catch (e) { throw new Error('返回数据无法解析'); }
+        if (r.status === 404) return { error: '这个仓库还没有发布版本' };
+        if (r.status !== 200) return { error: '检查失败（HTTP ' + r.status + '）' };
+        if (j && j.ok === false) return { error: j.error || '检查失败' };
+        var rel = App.update._pick(j);
+        if (!rel || !rel.tag) return { error: '没有找到发布版本' };
+        var latest = String(rel.tag).replace(/^v/i, '');
+        return {
+          current: App.version,
+          latest: latest,
+          hasUpdate: App.update._cmp(latest, App.version) > 0,
+          notes: String(rel.notes || '').slice(0, 1200),
+          url: rel.url,
+          publishedAt: rel.publishedAt,
+          asset: rel.asset,
+        };
+      });
+    },
+    open: function (url) {
+      if (!url) return;
+      if (NB && NB.openUrl) {
+        try { NB.openUrl(url); return; } catch (e) { /* 老版本壳没有这个方法，退回到 window.open */ }
+      }
+      var w = window.open(url, '_blank');
+      if (!w) U.toast('浏览器拦截了弹窗，请手动打开：' + url);
+    },
+  };
+
+  /* ---------------- 备份 / 撤销 ---------------- */
+  App.backup = {
+    local: function () { return !!NB; },
+
+    // 电脑端：把当前状态快照成文件，返回备份文件名
+    snap: function (label) {
+      if (NB) return Promise.resolve(null);
+      return App.net.send('POST', '/api/backup?label=' + encodeURIComponent(label || 'manual')).then(function (r) {
+        if (r.status !== 200) return null;
+        try { return (JSON.parse(r.body) || {}).file || null; } catch (e) { return null; }
+      }).catch(function () { return null; });
+    },
+
+    list: function () {
+      if (NB) return Promise.resolve([]);
+      return App.net.send('GET', '/api/backups?limit=15').then(function (r) {
+        if (r.status !== 200) return [];
+        try { return (JSON.parse(r.body) || {}).items || []; } catch (e) { return []; }
+      }).catch(function () { return []; });
+    },
+
+    // 电脑端：按文件名恢复
+    restoreFile: function (file) {
+      if (NB) return Promise.reject(new Error('手机端请用本地快照恢复'));
+      return App.net.send('POST', '/api/restore', { 'content-type': 'application/json' },
+        JSON.stringify({ file: file })).then(function (r) {
+        if (r.status !== 200) throw new Error('恢复失败（HTTP ' + r.status + '）');
+        return true;
+      });
+    },
+
+    // 手机端：writeState 每次保存前会把旧文件改名成 vocab-state.bak.json
+    hasBak: function () {
+      try { return !!(NB && NB.hasBak && NB.hasBak()); } catch (e) { return false; }
+    },
+
+    restoreBak: function () {
+      if (!NB || !NB.restoreBak) return false;
+      var ok = false;
+      try { ok = !!NB.restoreBak(); } catch (e) { ok = false; }
+      return ok;
+    },
+  };
+
+  function normalizeState(j) {
+    var base = emptyState();
+    j = j && typeof j === 'object' ? j : {};
+    var s = Object.assign({}, base, j);
+    s.meta = Object.assign({}, base.meta, j.meta || {});
+    s.settings = Object.assign({}, base.settings, j.settings || {});
+    s.words = {};
+    if (j.words && typeof j.words === 'object') {
+      Object.keys(j.words).forEach(function (k) {
+        s.words[k] = normalizeWord(j.words[k], k);
+      });
+    }
+    s.passages = Array.isArray(j.passages) ? j.passages : [];
+    s.logs = {
+      lookups: Array.isArray(j.logs && j.logs.lookups) ? j.logs.lookups : [],
+      reviews: Array.isArray(j.logs && j.logs.reviews) ? j.logs.reviews : [],
+    };
+    return s;
+  }
+
+  function parseState(raw) {
+    if (!raw) return emptyState();
+    try { return normalizeState(JSON.parse(raw)); } catch (e) { return emptyState(); }
+  }
+
+  /* ---------------- 词库操作 ---------------- */
+  var W = App.words = {
+    key: function (lemma) { return String(lemma || '').trim().toLowerCase(); },
+
+    get: function (lemma) {
+      return Store.data ? Store.data.words[W.key(lemma)] || null : null;
+    },
+
+    all: function () {
+      if (!Store.data) return [];
+      return Object.keys(Store.data.words).map(function (k) { return Store.data.words[k]; });
+    },
+
+    put: function (rec) {
+      if (!Store.data) return null;
+      var k = W.key(rec.lemma);
+      rec.lemma = String(rec.lemma).trim();
+      rec.updatedAt = U.now();
+      Store.data.words[k] = rec;
+      Store.save();
+      return rec;
+    },
+
+    create: function (lemma) {
+      var rec = blankWord(String(lemma || '').trim());
+      return W.put(rec);
+    },
+
+    bump: function (lemma, n) {
+      var rec = W.get(lemma);
+      if (!rec) return null;
+      rec.weight = Math.max(1, (Number(rec.weight) || 1) + (n || 1));
+      rec.lookupCount = (Number(rec.lookupCount) || 0) + 1;
+      rec.lastLookupAt = U.now();
+      rec.updatedAt = U.now();
+      if (Store.data) {
+        Store.data.logs.lookups.unshift({ id: U.uid(), word: rec.lemma, at: rec.lastLookupAt, delta: n || 1 });
+        Store.data.logs.lookups = Store.data.logs.lookups.slice(0, 2000);
+      }
+      Store.save();
+      return rec;
+    },
+
+    remove: function (lemma) {
+      if (!Store.data) return;
+      delete Store.data.words[W.key(lemma)];
+      Store.save();
+    },
+
+    sorted: function (mode) {
+      var list = W.all();
+      if (mode === 'alpha') return list.sort(function (a, b) { return a.lemma.localeCompare(b.lemma); });
+      if (mode === 'recent') {
+        return list.sort(function (a, b) {
+          return String(b.lastLookupAt || b.updatedAt || '').localeCompare(String(a.lastLookupAt || a.updatedAt || ''));
+        });
+      }
+      if (mode === 'new') return list.sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); });
+      return list.sort(function (a, b) { return (b.weight - a.weight) || a.lemma.localeCompare(b.lemma); });
+    },
+
+    search: function (q) {
+      q = W.key(q);
+      if (!q) return W.all();
+      return W.all().filter(function (w) {
+        if (w.lemma.toLowerCase().indexOf(q) === 0) return true;
+        if (w.lemma.toLowerCase().indexOf(q) > 0) return true;
+        return (w.senses || []).some(function (s) {
+          return (s.cn || '').indexOf(q) >= 0 || (s.en || '').toLowerCase().indexOf(q) >= 0;
+        });
+      });
+    },
+
+    stats: function () {
+      var list = W.all();
+      var today = U.today();
+      var lookupsToday = 0, reviewsToday = 0;
+      if (Store.data) {
+        Store.data.logs.lookups.forEach(function (l) { if (String(l.at || '').slice(0, 10) === today && l.delta > 0) lookupsToday++; });
+        Store.data.logs.reviews.forEach(function (r) { if (String(r.at || '').slice(0, 10) === today) reviewsToday++; });
+      }
+      var known = list.filter(function (w) { return w.mastery >= 3; }).length;
+      var due = list.filter(function (w) { return !w.nextReview || w.nextReview <= today; }).length;
+      var weightSum = list.reduce(function (s, w) { return s + (Number(w.weight) || 1); }, 0);
+      return { total: list.length, known: known, due: due, weightSum: weightSum, lookupsToday: lookupsToday, reviewsToday: reviewsToday };
+    },
+  };
+
+  /* 页面级点击处理：只保留一个槽位，重渲染时替换而不是叠加（否则一次点击会触发多次） */
+  App.onView = function (fn) {
+    var v = document.getElementById('view');
+    if (!v) return;
+    if (v._viewHandler) v.removeEventListener('click', v._viewHandler);
+    v._viewHandler = fn;
+    v.addEventListener('click', fn);
+  };
+
+  /* ---------------- 路由 ---------------- */
+  var Router = App.router = {
+    current: '',
+    go: function (hash) {
+      if (location.hash === '#' + hash) Router.render();
+      else location.hash = hash;
+    },
+    render: function () {
+      var h = location.hash.replace(/^#/, '') || '/lib';
+      Router.current = h;
+      var parts = h.split('/').filter(Boolean);
+      var page = parts[0] || 'lib';
+      App.pages.render(page, parts.slice(1));
+      U.$$('.tabbar a').forEach(function (a) {
+        var t = a.getAttribute('data-tab');
+        a.classList.toggle('active', t === page || (page === 'word' && t === 'lib') || (page === 'passage' && t === 'read'));
+      });
+      var main = U.$('#view');
+      if (main) main.scrollTop = 0;
+      window.scrollTo(0, 0);
+    },
+    init: function () {
+      window.addEventListener('hashchange', Router.render);
+      Router.render();
+    },
+  };
+
+  App.blankWord = blankWord;
+  App.normalizeWord = normalizeWord;
+  App.emptyState = emptyState;
+})(window);
