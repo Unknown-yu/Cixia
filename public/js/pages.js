@@ -915,6 +915,7 @@
         '<button class="btn small ghost" data-act="open-github">GitHub 主页</button></div>' +
         '<p class="hint" id="upState">联网后可以检查是否有新版本。</p>' +
         '<div id="upBox"></div>' +
+        iosAddHint() +
         '<p class="text small muted">查词数据来自有道词典公开接口与 dictionaryapi.dev，仅供个人学习使用。</p>' +
         '<p class="about-sign">个人签名：<a href="#" data-act="open-github">GitHub @Unknown-yu</a></p>' +
       '</div></section>';
@@ -1085,6 +1086,17 @@
 
   function row(label, control) {
     return '<div class="set-row"><span>' + esc(label) + '</span>' + control + '</div>';
+  }
+
+  // iPhone / iPad 用 Safari「添加到主屏幕」后的提示（已是独立窗口就不再显示）
+  function iosAddHint() {
+    var ua = navigator.userAgent || '';
+    var ios = /iPad|iPhone|iPod/.test(ua) && !window.MSStream;
+    var standalone = window.navigator.standalone === true ||
+      (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+    if (!ios || standalone) return '';
+    return '<p class="hint">iPhone / iPad：用 Safari 打开本页，点底部「分享」→「添加到主屏幕」，' +
+      '就能像 App 一样全屏使用（图标、独立窗口，不用每次找网址）。</p>';
   }
   function opt(v, label, cur) {
     return '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + label + '</option>';

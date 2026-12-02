@@ -6,7 +6,7 @@
   var NB = global.NativeBridge || null;
 
   App.platform = NB ? 'android' : 'web';
-  App.version = '0.2.1';
+  App.version = '0.2.2';
 
   /* ---------------- 工具 ---------------- */
   var U = App.util = {

@@ -474,6 +474,15 @@
       else App.store.refresh();        // 回到页面时看看别处有没有改过数据
     });
     window.addEventListener('focus', function () { App.store.refresh(); });
+
+    // PWA：只有 https / localhost 才能注册 service worker（局域网 http 会静默失败，不必报错）
+    if ('serviceWorker' in navigator) {
+      var secure = location.protocol === 'https:' ||
+        location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+      if (secure) {
+        navigator.serviceWorker.register('sw.js').catch(function () {});
+      }
+    }
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
