@@ -893,6 +893,7 @@
         '</div>' +
         (isPhone ? '' : '<p class="hint">上面三个按钮在手机端点；电脑端是主词库所在，只负责被同步。</p>') +
         '<p class="hint" id="lanHint">手机填电脑的局域网地址；同一 WiFi 下即可同步。</p>' +
+        '<p class="hint" id="syncLast">正在读取同步记录…</p>' +
       '</div></section>' +
       '<section class="sect"><h2>数据</h2><div class="sect-body">' +
         '<div class="btn-row">' +
@@ -1066,6 +1067,20 @@
       var le = U.$('#lanHint');
       if (le) le.innerHTML = '在同一 WiFi 下填电脑地址，然后选一种同步方式：<b>电脑 → 手机</b> 会把本机词库换成电脑的，<b>手机 → 电脑</b> 会把电脑词库换成手机的（这两个都会先问一次），<b>词库合并</b> 则两边取并集。';
     }
+
+    App.net.send('GET', '/api/sync/last', null, null).then(function (r) {
+      var el = U.$('#syncLast');
+      if (!el) return;
+      if (r.status !== 200) { el.textContent = ''; return; }
+      var j = {};
+      try { j = JSON.parse(r.body); } catch (e) { el.textContent = ''; return; }
+      var last = (j.items || [])[0];
+      if (!last) { el.textContent = '还没有任何设备连入过这台电脑。'; return; }
+      var d = new Date(last.at);
+      var hh = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+      var who = last.mode === 'pull' ? '电脑 → 手机' : last.mode === 'push' ? '手机 → 电脑' : '词库合并';
+      el.textContent = '最近一次连入：' + hh + ' · ' + who + ' · 来自 ' + last.ip + ' · ' + last.words + ' 词 · ' + (last.ok ? '成功' : '失败');
+    }).catch(function () {});
   };
 
   function row(label, control) {

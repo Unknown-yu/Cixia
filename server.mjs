@@ -29,6 +29,25 @@ const PROXY_ALLOW = new Set(['dict.youdao.com', 'api.dictionaryapi.dev']);
 /* ---------- 版本检查缓存 ---------- */
 let updateCache = { repo: '', at: 0, data: null };
 
+/* ---------- 同步记录（最近 40 次，供「我」页显示手机有没有连进来） ---------- */
+const SYNC_LOG = [];
+function noteSync(req, mode, out, words) {
+  const item = {
+    at: new Date().toISOString(),
+    ip: String((req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, ''),
+    mode: mode,
+    ok: !!out.ok,
+    words: Number(words || 0),
+    reset: !!out.reset,
+  };
+  SYNC_LOG.push(item);
+  if (SYNC_LOG.length > 40) SYNC_LOG.shift();
+  try {
+    fs.mkdirSync(DATA, { recursive: true });
+    fs.appendFileSync(path.join(DATA, 'sync.log'), JSON.stringify(item) + '\n');
+  } catch (e) { /* ignore */ }
+}
+
 /* ---------- AI ---------- */
 function resolveKey() {
   if (process.env.DEEPSEEK_API_KEY) return process.env.DEEPSEEK_API_KEY;
@@ -236,6 +255,10 @@ async function api(req, res, url) {
     }
   }
 
+  if (p === '/api/sync/last' && req.method === 'GET') {
+    return send(res, 200, { ok: true, items: SYNC_LOG.slice(-8).reverse() });
+  }
+
   if (p === '/api/sync' && req.method === 'POST') {
     const body = JSON.parse(await readBody(req) || '{}');
     const local = loadState(DATA);
@@ -244,13 +267,12 @@ async function api(req, res, url) {
     const localSeq = Number((local.meta && local.meta.replaceSeq) || 0);
     const incomingSeq = Number((incoming.meta && incoming.meta.replaceSeq) || 0);
 
+    let out;
     // 电脑 -> 手机：把电脑端整份词库给手机，服务端不动
     if (mode === 'pull') {
-      return send(res, 200, { ok: true, mode: 'pull', rev: local.meta.rev, state: local });
-    }
-
-    // 手机 -> 电脑：用手机的词库整体覆盖电脑（保留电脑端的设置与设备信息）
-    if (mode === 'push') {
+      out = { ok: true, mode: 'pull', rev: local.meta.rev, state: local };
+    } else if (mode === 'push') {
+      // 手机 -> 电脑：用手机的词库整体覆盖电脑（保留电脑端的设置与设备信息）
       const next = normalize({
         ...local,
         decks: incoming.decks,
@@ -259,16 +281,17 @@ async function api(req, res, url) {
         meta: { ...local.meta, replaceSeq: Math.max(localSeq, incomingSeq) + 1 },
       });
       commit(next);
-      return send(res, 200, { ok: true, mode: 'push', rev: next.meta.rev, state: next });
+      out = { ok: true, mode: 'push', rev: next.meta.rev, state: next };
+    } else if (localSeq > 0 && incomingSeq < localSeq) {
+      // 合并：电脑端换过词库、而这台设备还没跟上时，直接用电脑端的词库覆盖它
+      out = { ok: true, mode: 'merge', reset: true, rev: local.meta.rev, state: local };
+    } else {
+      const merged = mergeStates(local, incoming);
+      commit(merged);
+      out = { ok: true, mode: 'merge', rev: merged.meta.rev, state: merged };
     }
-
-    // 合并：两边取并集。电脑端换过词库、而这台设备还没跟上时，直接用电脑端的词库覆盖它
-    if (localSeq > 0 && incomingSeq < localSeq) {
-      return send(res, 200, { ok: true, mode: 'merge', reset: true, rev: local.meta.rev, state: local });
-    }
-    const merged = mergeStates(local, incoming);
-    commit(merged);
-    return send(res, 200, { ok: true, mode: 'merge', rev: merged.meta.rev, state: merged });
+    noteSync(req, mode, out, countWords(out.state));
+    return send(res, 200, out);
   }
 
   if (p === '/api/update' && req.method === 'GET') {
