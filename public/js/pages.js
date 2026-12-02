@@ -258,7 +258,8 @@
       return;
     }
 
-    var html = '<a class="back" href="#/lib">‹ 词库</a>' +
+    var nb = navBack();
+    var html = '<a class="back" href="#' + esc(nb.from) + '">‹ ' + esc(nb.name) + '</a>' +
       '<header class="word-head">' +
         '<div class="head-row"><h1>' + esc(w.lemma) + '</h1>' +
           '<div class="weight-ctl"><button class="mini" data-act="w-minus">−</button>' +
@@ -441,22 +442,54 @@
     } catch (e) { U.toast('无法播放发音'); }
   }
 
-  /* 相关词快速预览 */
+  /* 单词气泡：库内词可 +1 关注度，库外词可加入词库 */
   function openPeek(term) {
     var existing = W.get(term);
     var html = '<div class="peek-head"><h3>' + esc(term) + '</h3><button class="close" data-act="close">✕</button></div>' +
       '<div class="peek-body" id="peekBody">' + (existing ? peekBody(existing) : '<div class="loading small">查询中…</div>') + '</div>';
     App.sheet(html);
-    if (existing) return;
-    App.lookup.preview(term).then(function (r) {
+    if (existing) {
+      peekActions(existing);
+      return;
+    }
+    var guard = new Promise(function (_, rej) {
+      setTimeout(function () { rej(new Error('查询超时，检查网络后重试')); }, 9000);
+    });
+    Promise.race([App.lookup.preview(term), guard]).then(function (r) {
       var body = U.$('#peekBody');
       if (!body) return;
-      body.innerHTML = peekBody(r.word) +
-        '<div class="row-end"><button class="btn primary" data-act="add-peek" data-w="' + esc(term) + '">加入词库</button></div>';
+      body.innerHTML = peekBody(r.word);
+      peekActions(r.word, true);
     }).catch(function (e) {
       var body = U.$('#peekBody');
-      if (body) body.innerHTML = '<p class="muted">' + esc(e.message || '查询失败') + '</p>';
+      if (!body) return;
+      body.innerHTML = '<p class="muted">' + esc(e.message || '查询失败') + '</p>' +
+        '<div class="peek-actions"><button class="btn" data-act="peek-retry" data-w="' + esc(term) + '">重试</button></div>';
     });
+  }
+  App.openPeek = openPeek;
+
+  function peekActions(w, fresh) {
+    var box = U.$('.peek-actions');
+    if (!box) {
+      var body = U.$('#peekBody');
+      if (!body) return;
+      box = document.createElement('div');
+      box.className = 'peek-actions';
+      body.appendChild(box);
+    }
+    if (fresh) {
+      box.innerHTML = '<button class="btn primary" data-act="peek-add" data-w="' + esc(w.lemma) + '">加入词库</button>' +
+        '<button class="btn" data-act="close">关闭</button>';
+    } else {
+      box.innerHTML = '<button class="btn primary" data-act="peek-bump" data-w="' + esc(w.lemma) + '">关注度 +1（' + (Number(w.weight) || 1) + '）</button>' +
+        '<button class="btn" data-act="peek-open" data-w="' + esc(w.lemma) + '">查看详情</button>';
+    }
+    var wp = document.createElement('p');
+    wp.className = 'peek-w';
+    wp.textContent = fresh ? '点「加入词库」后，这个词会被标记并参与分组/复习。'
+      : '关注度越高，越常出现在短文与复习里。';
+    box.parentNode.appendChild(wp);
   }
 
   function peekBody(w) {
@@ -605,6 +638,15 @@
     return p;
   }
 
+  var passState = { showCn: true };
+
+  function navBack() {
+    var from = (App.nav && App.nav.from) || '/lib';
+    var names = { '/lib': '词库', '/groups': '分组', '/read': '阅读', '/review': '复习', '/me': '我' };
+    var name = names[from] || (/^\/passage\//.test(from) ? '阅读' : '词库');
+    return { from: from, name: name };
+  }
+
   pages.passage = function (args) {
     var id = args[0];
     var p = (App.store.data.passages || []).find(function (x) { return x.id === id; });
@@ -615,43 +657,83 @@
     var dIndex = App.morph.derivedIndex(W.all());
     var mode = App.store.data.settings.highlightMode || 'all';
     var paras = String(p.text || '').split(/\n{2,}/);
-    var body = paras.map(function (para) { return '<p>' + highlight(para, index, dIndex, mode) + '</p>'; }).join('');
+    var cn = p.translation && p.translation.paras ? p.translation.paras : null;
+    var body = paras.map(function (para, i) {
+      var s = '<p>' + highlight(para, index, dIndex, mode) + '</p>';
+      if (cn && passState.showCn && cn[i]) s += '<p class="para-cn">' + esc(cn[i]) + '</p>';
+      return s;
+    }).join('');
+
+    var trBtn = cn
+      ? '<button class="btn small" data-act="toggle-cn">' + (passState.showCn ? '隐藏译文' : '显示译文') + '</button>'
+      : '<button class="btn small" data-act="translate">翻译全文</button>';
 
     view.innerHTML = '<a class="back" href="#/read">‹ 阅读</a>' +
       '<header class="passage-head"><h1>' + esc(p.title) + '</h1>' +
       '<div class="pc-meta">' + esc(U.dateShort(p.createdAt)) + ' · ' + (p.wordCount || '') + ' 词</div></header>' +
+      '<div class="passage-tools">' + trBtn + '</div>' +
       '<article class="reader" id="reader">' + body + '</article>' +
       '<p class="legend"><span class="lg"><i class="hl"></i>原词</span>' +
         '<span class="lg"><i class="hl hl-form"></i>变形</span>' +
         '<span class="lg"><i class="hl hl-derived"></i>派生词</span>' +
-        '<span class="lg-tip">点击 +1 关注度</span></p>';
+        '<span class="lg-tip">点任意单词看释义</span></p>';
 
-    U.$('#reader').addEventListener('click', function (e) {
-      var s = e.target.closest('.hl, .hl-form, .hl-derived');
-      if (!s) return;
-      var lemma = s.getAttribute('data-w');
-      if (!lemma) return;
-      W.bump(lemma, 1);
-      openPeek(lemma);
+    App.onView(function (e) {
+      var b = e.target.closest('[data-act]');
+      if (b) {
+        var act = b.getAttribute('data-act');
+        if (act === 'translate') { translatePassage(p); return; }
+        if (act === 'toggle-cn') { passState.showCn = !passState.showCn; pages.passage(args); return; }
+      }
+      var wd = e.target.closest('.wd');
+      if (!wd) return;
+      var t = wd.getAttribute('data-w');
+      if (t) openPeek(t);
     });
   };
 
+  function translatePassage(p) {
+    var paras = String(p.text || '').split(/\n{2,}/);
+    var btn = U.$('[data-act="translate"]');
+    if (btn) { btn.disabled = true; btn.textContent = '翻译中…'; }
+    U.toast('正在翻译…', 2400);
+    var prompt = '把下面这篇英文短文的每一段翻译成自然、准确的简体中文。要求：\n' +
+      '1) 只输出一个 JSON 对象：{"paras": ["第1段译文", "第2段译文", ...]}，段数与输入完全一致（共 ' + paras.length + ' 段）；\n' +
+      '2) 保留专有名词与数字，句子通顺，不要逐词硬译；\n' +
+      '3) 不要输出解释或 Markdown。\n\n' +
+      '标题：' + (p.title || '') + '\n\n' +
+      paras.map(function (x, i) { return '【第' + (i + 1) + '段】' + x; }).join('\n\n');
+    App.ai.json(prompt).then(function (j) {
+      var list = (j && j.paras) || [];
+      if (!list.length) throw new Error('没有拿到译文');
+      p.translation = { at: U.now(), paras: list };
+      App.store.save();
+      passState.showCn = true;
+      pages.passage([p.id]);
+      U.toast('翻译完成');
+    }).catch(function (e) {
+      U.toast(e.message || '翻译失败');
+      if (btn) { btn.disabled = false; btn.textContent = '翻译全文'; }
+    });
+  }
+
   function highlight(text, index, dIndex, mode) {
-    if (mode === 'off') return esc(text);
     var tokens = App.morph.analyze(text, index, dIndex);
     var out = '', last = 0;
     tokens.forEach(function (t) {
       var lemma = t.lemmas && t.lemmas.length ? t.lemmas[0] : t.derived;
-      if (!lemma) return;
-      var rec = W.get(lemma);
-      if (!rec) return;
-      if (mode === 'new' && s2i(rec.mastery) >= 3) return;
+      var rec = lemma ? W.get(lemma) : null;
+      var lit = !!(rec && mode !== 'off' && !(mode === 'new' && s2i(rec.mastery) >= 3));
       out += esc(text.slice(last, t.start));
-      var cls = 'hl';
-      if (t.derived) cls += ' hl-derived';
-      else if (t.low !== String(rec.lemma).toLowerCase()) cls += ' hl-form';
-      var title = t.derived ? ' title="' + esc(rec.lemma) + ' 的派生词"' : '';
-      out += '<span class="' + cls + '" data-w="' + esc(rec.lemma) + '"' + title + '>' + esc(t.raw) + '</span>';
+      var cls = 'wd';
+      if (lit) {
+        cls += ' hl';
+        if (t.derived) cls += ' hl-derived';
+        else if (t.low !== String(rec.lemma).toLowerCase()) cls += ' hl-form';
+      }
+      var attrs = ' data-w="' + esc(lemma || String(t.raw || '').toLowerCase()) + '" data-in="' + (rec ? '1' : '0') + '"';
+      if (lit && t.derived) attrs += ' title="' + esc(rec.lemma) + ' 的派生词"';
+      out += '<span class="' + cls + '"' + attrs + '>' + esc(t.raw) + '</span>';
       last = t.end;
     });
     out += esc(text.slice(last));

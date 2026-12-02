@@ -6,7 +6,7 @@
   var NB = global.NativeBridge || null;
 
   App.platform = NB ? 'android' : 'web';
-  App.version = '0.2.0';
+  App.version = '0.2.1';
 
   /* ---------------- 工具 ---------------- */
   var U = App.util = {
@@ -723,13 +723,23 @@
     search: function (q) {
       q = W.key(q);
       if (!q) return W.all();
-      return W.all().filter(function (w) {
-        if (w.lemma.toLowerCase().indexOf(q) === 0) return true;
-        if (w.lemma.toLowerCase().indexOf(q) > 0) return true;
-        return (w.senses || []).some(function (s) {
-          return (s.cn || '').indexOf(q) >= 0 || (s.en || '').toLowerCase().indexOf(q) >= 0;
-        });
+      var exact = [], fuzzy = [];
+      var ascii = /^[a-z][a-z'\-]*$/.test(q);
+      var limit = q.length <= 5 ? 1 : 2;
+      W.all().forEach(function (w) {
+        var lemma = String(w.lemma || '').toLowerCase();
+        if (lemma.indexOf(q) === 0) { exact.push(w); return; }
+        if (lemma.indexOf(q) > 0) { exact.push(w); return; }
+        if ((w.senses || []).some(function (s) {
+          return (s.cn || '').indexOf(q) >= 0 || String(s.en || '').toLowerCase().indexOf(q) >= 0;
+        })) { exact.push(w); return; }
+        if (ascii && lemma.length >= 3) {
+          var d = lev(lemma, q, limit + 1);
+          if (d <= limit) fuzzy.push({ w: w, d: d });
+        }
       });
+      fuzzy.sort(function (a, b) { return a.d - b.d || a.w.lemma.localeCompare(b.w.lemma); });
+      return exact.concat(fuzzy.map(function (x) { return x.w; }).slice(0, 8));
     },
 
     stats: function () {
@@ -744,6 +754,59 @@
       var due = list.filter(function (w) { return !w.nextReview || w.nextReview <= today; }).length;
       var weightSum = list.reduce(function (s, w) { return s + (Number(w.weight) || 1); }, 0);
       return { total: list.length, known: known, due: due, weightSum: weightSum, lookupsToday: lookupsToday, reviewsToday: reviewsToday };
+    },
+  };
+
+  /* 有界编辑距离：超过 max 直接返回 max+1，避免大词库上算太久 */
+  function lev(a, b, max) {
+    a = String(a || ''); b = String(b || '');
+    if (a === b) return 0;
+    var la = a.length, lb = b.length;
+    if (Math.abs(la - lb) > max) return max + 1;
+    var prev = [], cur = [], i, j;
+    for (j = 0; j <= lb; j++) prev[j] = j;
+    for (i = 1; i <= la; i++) {
+      cur[0] = i;
+      var best = cur[0];
+      for (j = 1; j <= lb; j++) {
+        var cost = a.charAt(i - 1) === b.charAt(j - 1) ? 0 : 1;
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+        if (cur[j] < best) best = cur[j];
+      }
+      if (best > max) return max + 1;
+      var t = prev; prev = cur; cur = t;
+    }
+    return prev[lb];
+  }
+  App.lev = lev;
+
+  /* 词库内模糊匹配：返回 [{ word, dist }] */
+  App.fuzzyNear = function (q, n) {
+    var key = W.key(q);
+    if (!key || !/^[a-z][a-z'\-]*$/.test(key)) return [];
+    var limit = key.length <= 5 ? 1 : 2;
+    var out = [];
+    W.all().forEach(function (w) {
+      var d = lev(String(w.lemma).toLowerCase(), key, limit);
+      if (d <= limit) out.push({ word: w, dist: d });
+    });
+    out.sort(function (a, b) { return a.dist - b.dist || a.word.lemma.localeCompare(b.word.lemma); });
+    return out.slice(0, n || 6);
+  };
+
+  /* 最近查过（去重、新的在前） */
+  App.recent = {
+    list: function (n) {
+      var st = Store.data;
+      if (!st || !st.logs) return [];
+      var seen = {}, out = [];
+      (st.logs.lookups || []).forEach(function (l) {
+        var k = String(l.word || '').toLowerCase();
+        if (!k || seen[k]) return;
+        seen[k] = 1;
+        out.push({ word: l.word, at: l.at });
+      });
+      return out.slice(0, n || 8);
     },
   };
 

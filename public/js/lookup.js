@@ -255,5 +255,22 @@
       var fetched = await lookup.fetch(q);
       return { word: fetched, cached: false };
     },
+
+    /* 在线建议：拼写纠正、前缀补全、中文→英文候选
+       返回 [{ entry, explain }]，entry 是词，explain 是中文释义或英文对应词 */
+    async suggest(term, num) {
+      var q = String(term || '').trim();
+      if (!q) return [];
+      var url = 'https://dict.youdao.com/suggest?q=' + encodeURIComponent(q) +
+        '&num=' + (num || 8) + '&doctype=json';
+      var j = await App.net.getJSON(url, { referer: 'https://dict.youdao.com/' });
+      var entries = (j && j.data && j.data.entries) || [];
+      return entries.map(function (e) {
+        return {
+          entry: String(e.entry || '').trim(),
+          explain: U.stripTags(String(e.explain || '')).trim(),
+        };
+      }).filter(function (e) { return e.entry; });
+    },
   };
 })(window);
