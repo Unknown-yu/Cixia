@@ -488,6 +488,15 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
 
+  /* ---------- 桌面小组件点进来 ---------- */
+  App.openWordFromWidget = function (lemma) {
+    lemma = String(lemma || '').trim();
+    if (App.closeSheet) App.closeSheet();
+    if (!lemma) { App.router.go('/lib'); return; }
+    App.nav.from = '';
+    App.router.go('/word/' + encodeURIComponent(lemma));
+  };
+
   /* ---------- 安卓返回键 ---------- */
   App.handleBack = function () {
     var overlay = document.querySelector('.sheet-overlay');

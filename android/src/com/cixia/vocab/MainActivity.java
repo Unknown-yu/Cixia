@@ -37,6 +37,8 @@ public class MainActivity extends Activity {
     private static final String UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
     private WebView web;
+    private String pendingLemma;
+    private boolean pageReady;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -58,7 +60,13 @@ public class MainActivity extends Activity {
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         s.setTextZoom(100);
 
-        web.setWebViewClient(new WebViewClient());
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                pageReady = true;
+                openPendingLemma();
+            }
+        });
         web.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onConsoleMessage(ConsoleMessage m) {
@@ -90,6 +98,30 @@ public class MainActivity extends Activity {
 
         setContentView(web);
         web.loadUrl("file:///android_asset/www/index.html");
+        handleIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIntent(intent);
+    }
+
+    private void handleIntent(Intent intent) {
+        if (intent == null) return;
+        String lemma = intent.getStringExtra("lemma");
+        if (lemma == null || lemma.length() == 0) return;
+        pendingLemma = lemma;
+        if (pageReady) openPendingLemma();
+    }
+
+    private void openPendingLemma() {
+        if (web == null || pendingLemma == null) return;
+        final String lemma = pendingLemma;
+        pendingLemma = null;
+        web.evaluateJavascript(
+                "(function(){try{App.openWordFromWidget(" + JSONObject.quote(lemma) + ")}catch(e){}})()", null);
     }
 
     @Override
@@ -211,8 +243,61 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public boolean shareState(final String json, final String fileName) {
+            try {
+                File dir = new File(getCacheDir(), "share");
+                if (!dir.exists() && !dir.mkdirs()) return false;
+                final String name = (fileName == null || fileName.length() == 0)
+                        ? "cixia-words.json" : fileName;
+                final File f = new File(dir, name);
+                OutputStream os = new FileOutputStream(f);
+                os.write(json.getBytes(StandardCharsets.UTF_8));
+                os.flush();
+                os.close();
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            Uri uri = Uri.parse("content://" + ExportProvider.AUTHORITY + "/" + name);
+                            Intent send = new Intent(Intent.ACTION_SEND);
+                            send.setType("application/json");
+                            send.putExtra(Intent.EXTRA_STREAM, uri);
+                            send.putExtra(Intent.EXTRA_SUBJECT, name);
+                            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            startActivity(Intent.createChooser(send,
+                                    MainActivity.this.getString(R.string.share_title)));
+                        } catch (Exception e) {
+                            Log.e(TAG, "share failed", e);
+                            Toast.makeText(MainActivity.this,
+                                    MainActivity.this.getString(R.string.share_fail) + e.getMessage(),
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    }
+                });
+                return true;
+            } catch (Exception e) {
+                Log.e(TAG, "shareState failed", e);
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void refreshWidgets() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        VocabWidgetProvider.refreshAll(MainActivity.this);
+                    } catch (Exception e) {
+                        Log.e(TAG, "refreshWidgets failed", e);
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
         public String getVersion() {
-            return "0.2.2";
+            return "0.3.0";
         }
 
         @JavascriptInterface

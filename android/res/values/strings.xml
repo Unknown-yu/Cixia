@@ -1,4 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">词匣</string>
+    <string name="widget_brand">词匣</string>
+    <string name="widget_hint">每 30 分钟自动换</string>
+    <string name="widget_next">↻ 换一个</string>
+    <string name="widget_more">↻ 换一批</string>
+    <string name="widget_mode_list">≡</string>
+    <string name="widget_mode_card">▤</string>
+    <string name="widget_list_hint">关注度越高越常出现 · 上下滑</string>
+    <string name="widget_weight">关注度 %1$d</string>
+    <string name="widget_empty">打开词匣导入单词</string>
+    <string name="widget_desc">词匣 · 每日单词</string>
+    <string name="share_title">分享词库文件</string>
+    <string name="share_fail">分享失败：</string>
 </resources>

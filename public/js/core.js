@@ -6,7 +6,7 @@
   var NB = global.NativeBridge || null;
 
   App.platform = NB ? 'android' : 'web';
-  App.version = '0.2.2';
+  App.version = '0.3.0';
 
   /* ---------------- 工具 ---------------- */
   var U = App.util = {
@@ -243,6 +243,7 @@
       var json = JSON.stringify(Store.data);
       if (NB) {
         try { NB.writeState(json); } catch (e) { console.error(e); }
+        App.store.touchWidget();
         return Promise.resolve();
       }
       var rev = Store.baseRev;
@@ -262,6 +263,16 @@
           return j;
         });
       }).catch(function (e) { console.error('save failed', e); });
+    },
+
+    /* 手机端：保存后通知桌面小组件刷新（5 秒内合并一次） */
+    touchWidget: function () {
+      if (!NB || !NB.refreshWidgets) return;
+      if (App.store._wTimer) return;
+      App.store._wTimer = setTimeout(function () {
+        App.store._wTimer = null;
+        try { NB.refreshWidgets(); } catch (e) { console.error(e); }
+      }, 5000);
     },
   };
 

@@ -897,7 +897,8 @@
       '</div></section>' +
       '<section class="sect"><h2>数据</h2><div class="sect-body">' +
         '<div class="btn-row">' +
-          '<button class="btn small" data-act="export">导出备份</button>' +
+          (isPhone ? '' : '<button class="btn small" data-act="export">导出备份</button>') +
+          (isPhone ? '<button class="btn small" data-act="share-backup">分享给另一台手机</button>' : '') +
           '<button class="btn small" data-act="import">导入备份</button>' +
           '<button class="btn small" data-act="import-words">批量导入词表</button>' +
           '<button class="btn small danger" data-act="replace-words">替换词库</button>' +
@@ -943,6 +944,20 @@
         a.download = 'vocab-backup-' + U.today() + '.json';
         a.click();
         setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
+      }
+      if (act === 'share-backup') {
+        var NB = window.NativeBridge;
+        if (NB && NB.shareState) {
+          try {
+            var ok = NB.shareState(JSON.stringify(App.store.data),
+              'cixia-词库-' + U.today() + '.json');
+            U.toast(ok ? '选择一个应用发送给另一台手机' : '分享失败');
+          } catch (err) {
+            U.toast('分享失败：' + err.message);
+          }
+        } else {
+          U.toast('这个按钮只在手机上可用');
+        }
       }
       if (act === 'save-ai-key') {
         var el = U.$('#setAiKey');
