@@ -81,10 +81,38 @@ public class VocabWidgetProvider extends AppWidgetProvider {
         Set<String> avoid = new HashSet<String>();
         String last = prefs(c).getString("lemma_" + id, "");
         if (last.length() > 0) avoid.add(last);
+        // 2 小时去重：recent 存 "lemma:时间戳;lemma:时间戳"
+        long now = System.currentTimeMillis();
+        String recent = prefs(c).getString("recent", "");
+        StringBuilder keep = new StringBuilder();
+        if (recent.length() > 0) {
+            String[] parts = recent.split(";");
+            for (int i = 0; i < parts.length; i++) {
+                int at = parts[i].lastIndexOf(':');
+                if (at <= 0) continue;
+                String lm = parts[i].substring(0, at);
+                long ts;
+                try {
+                    ts = Long.parseLong(parts[i].substring(at + 1));
+                } catch (Exception e) {
+                    continue;
+                }
+                if (now - ts < 2L * 60L * 60L * 1000L) {
+                    avoid.add(lm);
+                    keep.append(lm).append(':').append(ts).append(';');
+                }
+            }
+        }
         WidgetData.Word w = WidgetData.pick(c, avoid);
         SharedPreferences.Editor e = prefs(c).edit();
         e.putString("lemma_" + id, w == null ? "" : w.lemma);
-        e.putLong("at_" + id, System.currentTimeMillis());
+        e.putLong("at_" + id, now);
+        if (w != null) {
+            String entry = w.lemma + ":" + now + ";";
+            String all = keep.toString();
+            if (all.length() > 3000) all = all.substring(all.length() - 3000);
+            e.putString("recent", all + entry);
+        }
         e.apply();
     }
 

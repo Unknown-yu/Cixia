@@ -1117,28 +1117,56 @@
     return '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + label + '</option>';
   }
 
+  function countAll(st) {
+    var n = 0;
+    if (st && st.decks) {
+      Object.keys(st.decks).forEach(function (id) {
+        n += Object.keys((st.decks[id] || {}).words || {}).length;
+      });
+    } else if (st && st.words) {
+      n = Object.keys(st.words).length;
+    }
+    return n;
+  }
+
+  /* 导入备份：新版是整份 state（decks），旧版只有 words —— 两种都认 */
   function importBackup() {
     var input = document.createElement('input');
     input.type = 'file';
-    input.accept = '.json,application/json';
+    input.accept = '.json,application/json,text/plain';
     input.onchange = function () {
       var f = input.files[0];
       if (!f) return;
       var reader = new FileReader();
       reader.onload = function () {
+        var j;
         try {
-          var j = JSON.parse(reader.result);
-          if (!j.words) throw new Error('不是词匣备份文件');
-          App.store.data = App.store.data || {};
-          Object.keys(j.words).forEach(function (k) {
-            var w = App.normalizeWord(j.words[k], k);
-            var cur = App.deckWords()[k];
-            App.deckWords()[k] = cur ? Object.assign({}, w, { weight: Math.max(s2i(cur.weight), s2i(w.weight)) }) : w;
+          j = JSON.parse(String(reader.result).replace(/^\uFEFF/, ''));
+        } catch (e) {
+          U.toast('这个文件不是 JSON。备份文件应形如 cixia-词库-2026-12-04.json；如果这是纯词表，请用「批量导入词表」。', 3600);
+          return;
+        }
+        var decks = j && j.decks && Object.keys(j.decks).length ? j.decks : null;
+        var hasWords = j && j.words && Object.keys(j.words).length;
+        if (!decks && !hasWords) {
+          U.toast('这个文件里没有词库数据（不是词匣备份）。如果它是纯词表，请用「批量导入词表」。', 3600);
+          return;
+        }
+        var n = countAll(j);
+        var deckN = decks ? Object.keys(decks).length : 1;
+        var msg = '用这份备份替换本机的全部数据吗？（' + n + ' 个词 · ' + deckN + ' 个词库' +
+          (j.passages && j.passages.length ? ' · ' + j.passages.length + ' 篇短文' : '') +
+          '）本机现有的词库、关注度、短文会被覆盖，想保留请先「导出备份」。';
+        App.confirm(msg, '替换', true).then(function (ok) {
+          if (!ok) return;
+          App.store.replaceAll(j).then(function (st) {
+            U.toast('已导入 ' + countAll(st) + ' 个词');
+            App.router.go('/lib');
+            App.router.render();
+          }).catch(function (e) {
+            U.toast('导入失败：' + (e && e.message ? e.message : e));
           });
-          App.store.flush();
-          U.toast('已导入 ' + Object.keys(j.words).length + ' 个词');
-          pages.me();
-        } catch (e) { U.toast('导入失败：' + e.message); }
+        });
       };
       reader.readAsText(f);
     };

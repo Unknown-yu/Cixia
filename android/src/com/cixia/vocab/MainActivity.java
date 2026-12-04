@@ -258,7 +258,7 @@ public class MainActivity extends Activity {
                     @Override
                     public void run() {
                         try {
-                            Uri uri = Uri.parse("content://" + ExportProvider.AUTHORITY + "/" + name);
+                            Uri uri = Uri.parse("content://" + ExportProvider.AUTHORITY + "/" + Uri.encode(name));
                             Intent send = new Intent(Intent.ACTION_SEND);
                             send.setType("application/json");
                             send.putExtra(Intent.EXTRA_STREAM, uri);
@@ -297,7 +297,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String getVersion() {
-            return "0.3.0";
+            return "0.3.1";
         }
 
         @JavascriptInterface

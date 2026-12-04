@@ -6,7 +6,7 @@
   var NB = global.NativeBridge || null;
 
   App.platform = NB ? 'android' : 'web';
-  App.version = '0.3.0';
+  App.version = '0.3.1';
 
   /* ---------------- 工具 ---------------- */
   var U = App.util = {
@@ -273,6 +273,26 @@
         App.store._wTimer = null;
         try { NB.refreshWidgets(); } catch (e) { console.error(e); }
       }, 5000);
+    },
+    /* 用整份备份替换本机数据（导入备份 / 从别的手机接收） */
+    replaceAll: function (st) {
+      var nd = normalizeState(st);
+      Store.frozen = false;
+      Store.data = nd;
+      Store.data.meta.updatedAt = U.now();
+      if (NB) {
+        try { NB.writeState(JSON.stringify(nd)); } catch (e) { console.error(e); }
+        App.store.touchWidget();
+        return Promise.resolve(nd);
+      }
+      /* 电脑端：先取一次当前 rev 再写，否则会带旧 baseRev 撞 409 */
+      return fetch('/api/state', { cache: 'no-store' })
+        .then(function (r) { return r.json(); })
+        .then(function (cur) {
+          Store.baseRev = Number((cur && cur.meta && cur.meta.rev) || 0);
+          return Store.flush();
+        })
+        .then(function () { return nd; });
     },
   };
 
