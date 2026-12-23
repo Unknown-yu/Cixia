@@ -23,3 +23,12 @@ android/gen/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# 本机凭据与环境配置
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+local.properties
