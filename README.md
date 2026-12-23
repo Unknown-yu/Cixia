@@ -3,7 +3,11 @@
 > 本地优先的英语单词查询与复习工具：**电脑端 Node 服务 + 安卓 WebView 壳，同一套界面、同一份数据**。
 > 查词即入库，词库里的词会以「高亮 + 分组 + 抽查 + 短文」的方式反复出现。
 
-（仓库：<https://github.com/Unknown-yu/cixia> · 作者：[@Unknown-yu](https://github.com/Unknown-yu)）
+[下载最新版](https://github.com/Unknown-yu/Cixia/releases/latest) · [版本记录](releases/) · [贡献指南](CONTRIBUTING.md) · [反馈问题](https://github.com/Unknown-yu/Cixia/issues/new/choose) · [MIT](LICENSE)
+
+**下载安装**　安卓选择 `CiXia-版本号.apk`，电脑选择 `CiXia-PC-版本号.zip`。GitHub 自动生成的 Source code 是开发用源码。升级前请先导出词库备份。
+
+**Quick start**　[Download the latest release](https://github.com/Unknown-yu/Cixia/releases/latest). Install the APK on Android. For desktop, extract the PC ZIP, install Node.js 18 or newer, and run `node server.mjs` in the extracted folder. Open <http://127.0.0.1:5178>. Windows users can also launch `启动电脑版.bat`. No npm install is needed.
 
 ## 简介 · About
 
@@ -58,8 +62,8 @@ Desktop and Android share one UI and one dataset, syncing over your LAN—no acc
 需要 **Node.js 18+**。
 
 ```bash
-# 方式一：双击 启动电脑版.bat（会开浏览器到 http://127.0.0.1:5178）
-# 方式二：命令行
+# Windows 可双击 启动电脑版.bat（会开浏览器到 http://127.0.0.1:5178）
+# Windows、macOS 和 Linux 均可在项目根目录执行
 node server.mjs
 ```
 
@@ -109,13 +113,16 @@ node server.mjs
 
 ## 自己构建 APK
 
-需要 **JDK 21** + **Android SDK**（`platform-tools`、`platforms;android-34`、`build-tools;36.0.0`）。
+在 Windows 上使用仅含英文和数字的工作路径（例如 D:\src\Cixia）。部分版本的 aapt2 在中文目录下无法读取资源。首次构建请自设至少 6 位的测试口令。需要 **JDK 21** + **Android SDK**（`platform-tools`、`platforms;android-34`、`build-tools;36.0.0`）。
 
 ```powershell
 # SDK / JDK 用参数或环境变量指定（不指定则用本机默认路径）
 $env:ANDROID_SDK_ROOT = "$env:LOCALAPPDATA\Android\Sdk"
 $env:JAVA_HOME        = "C:\Program Files\Microsoft\jdk-21"
-powershell -ExecutionPolicy Bypass -File android\build.ps1
+$secret = Read-Host 'Local signing password' -AsSecureString
+$env:CIXIA_KS_PASS = [Net.NetworkCredential]::new('', $secret).Password
+try { powershell -NoProfile -File android\build.ps1 }
+finally { Remove-Item Env:CIXIA_KS_PASS }
 # 产物：dist\CiXia-<version>.apk
 ```
 
@@ -125,7 +132,7 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 ## 数据与隐私
 
 - 所有词库、笔记、复习记录都在本地：电脑是 `data/vocab-state.json`，手机是 App 私有存储；
-- 联网只做两件事：查词（有道公开接口 / dictionaryapi.dev）、问 AI（DeepSeek，需自己填 Key 或复用本机 DSH 凭据）；
+- 在线查词会发送查询内容，使用 AI 时会向 DeepSeek 发送相应上下文。检查更新会访问 GitHub。仅在可信网络中使用局域网同步；
 - `data/`、`tmp/`、`dist/`、签名密钥都不在仓库里。
 
 ## 目录结构
@@ -153,8 +160,12 @@ docs/设计.md           架构、数据模型、扩展指南
 
 「我 → 关于 → 检查更新」会读本仓库最新的 Release：有新版就显示版本号、更新说明和「打开发布页下载」。
 
-当前版本：**v0.2.2**（PWA / 添加到主屏幕、同步诊断；含 0.2.1 的中文查词、短文全词可点、一键翻译、返回原页、关注度改按键）。
+[查看最新版本](https://github.com/Unknown-yu/Cixia/releases/latest) · [全部发布记录](https://github.com/Unknown-yu/Cixia/releases)
 
-## 许可
+源码历史从 v0.1.5 开始。v0.1.0 至 v0.1.4 仅留存安装包。历史标签根据本地提交与发布资料补建，指向对应的源码快照。历史安装包未重新编译，v0.2.2 的两份文档与源码快照有差异。分发包的校验值见 [releases](releases/)。
 
-[MIT](LICENSE) © 2026 Unknown-yu
+## 许可与数据来源
+
+项目代码采用 [MIT](LICENSE) 许可，© 2026 Unknown-yu。
+
+内置词表和示例词包是生成数据。现有档案未完整记录上游来源及授权范围，不能据代码许可推定第三方数据的授权。欢迎提交可核实的来源和许可说明。
