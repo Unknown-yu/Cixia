@@ -1,6 +1,6 @@
 {
   "name": "cixia-vocab",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "type": "module",
   "description": "词匣 · 单词查询与复习（本地优先，电脑 + 安卓）",

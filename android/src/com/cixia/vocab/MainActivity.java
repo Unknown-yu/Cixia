@@ -297,7 +297,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String getVersion() {
-            return "0.3.1";
+            return "0.3.2";
         }
 
         @JavascriptInterface

@@ -85,8 +85,92 @@
   }
 
   /* ---------------- 抽屉 ---------------- */
-  function bubble(role, text) {
-    return '<div class="ai-msg ' + (role === 'user' ? 'me' : 'bot') + '">' + esc(text) + '</div>';
+  /* 只为助教回复生成固定标签。正文（包括代码）始终转义，不解析 HTML 或外部资源。 */
+  function inline(text) {
+    var parts = [];
+    var open = [];
+    var last = 0;
+    var tokens = /\\[\\*`]|(`{1,3})([^`]+)\1|\*+/g;
+    var tags = {
+      '*': ['<em>', '</em>'],
+      '**': ['<strong>', '</strong>'],
+      '***': ['<em><strong>', '</strong></em>']
+    };
+
+    function close() {
+      var start = open.pop();
+      parts[start.index] = tags[start.token][0];
+      parts.push(tags[start.token][1]);
+    }
+
+    var m;
+    while ((m = tokens.exec(text))) {
+      parts.push(esc(text.slice(last, m.index)));
+      last = tokens.lastIndex;
+      var token = m[0];
+      if (token[0] === '\\') {
+        parts.push(esc(token[1]));
+      } else if (token[0] === '`') {
+        parts.push('<code>' + esc(m[2]) + '</code>');
+      } else {
+        var prev = text.charAt(m.index - 1);
+        var next = text.charAt(last);
+        // 保留 2*3*4、a*b、*.txt 等字面星号。中文标点两侧仍允许强调。
+        var inWord = /\w/.test(prev) && /\w/.test(next);
+        var wildcard = token === '*' && next === '.' && /[\w*]/.test(text.charAt(last + 1));
+        if (token.length > 3 || inWord || wildcard) {
+          parts.push(token);
+          continue;
+        }
+        // 先原样放入，找到配对标记才替换，未配对的星号留在原处。
+        var top = open[open.length - 1];
+        var outer = open[open.length - 2];
+        if (top && /\S/.test(prev) && top.token === token) {
+          close();
+        } else if (outer && /\S/.test(prev) && token === '***' && top.token + outer.token === token) {
+          // 例如「**注意 *搭配***」同时结束两层强调。
+          close();
+          close();
+        } else {
+          if (/\S/.test(next)) open.push({ index: parts.length, token: token });
+          parts.push(token);
+        }
+      }
+    }
+    parts.push(esc(text.slice(last)));
+    return parts.join('');
+  }
+
+  function formatReply(text) {
+    var lines = String(text).replace(/\r\n?/g, '\n').split('\n');
+    var html = [];
+    var list = '';
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      var item = /^\s*(?:[-+*]|(\d{1,9})[.)])\s+(\S.*)$/.exec(line);
+      var kind = item ? (item[1] ? 'ol' : 'ul') : '';
+      if (kind !== list) {
+        if (list) html.push('</' + list + '>');
+        if (kind) html.push('<' + kind + '>');
+        list = kind;
+      }
+      if (item) {
+        var value = item[1] ? ' value="' + item[1] + '"' : '';
+        html.push('<li' + value + '>' + inline(item[2]) + '</li>');
+      } else if (/^\s*```[^`]*$/.test(line)) {
+        var start = ++i;
+        while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) i++;
+        html.push('<pre><code>' + esc(lines.slice(start, i).join('\n')) + '</code></pre>');
+      } else if (/^#{1,6}\s+/.test(line)) {
+        html.push('<h4>' + inline(line.replace(/^#{1,6}\s+/, '')) + '</h4>');
+      } else if (line.trim()) {
+        html.push('<p>' + inline(line) + '</p>');
+      } else {
+        html.push('<br>');
+      }
+    }
+    if (list) html.push('</' + list + '>');
+    return html.join('');
   }
 
   function chips() {
@@ -143,7 +227,7 @@
 
         chat(text).then(function (r) {
           pending.classList.remove('pending');
-          pending.textContent = r.text || '（没有返回内容）';
+          pending.innerHTML = formatReply(r.text || '（没有返回内容）');
           history.push({ role: 'user', content: text });
           history.push({ role: 'assistant', content: r.text || '' });
           scroll();
@@ -221,5 +305,5 @@
       });
   }
 
-  App.ai = { open: open, chat: chat, status: status, sysPrompt: sysPrompt, json: jsonCall };
+  App.ai = { open: open, chat: chat, status: status, sysPrompt: sysPrompt, json: jsonCall, formatReply: formatReply };
 })(window);
