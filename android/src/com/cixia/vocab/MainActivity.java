@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.util.Log;
+import android.util.AtomicFile;
 import android.view.ViewGroup;
 import android.webkit.ConsoleMessage;
 import android.webkit.JavascriptInterface;
@@ -175,6 +176,43 @@ public class MainActivity extends Activity {
     /* ---------------- JS bridge ---------------- */
     private class Bridge {
 
+        private final AtomicFile peers = new AtomicFile(new File(getNoBackupFilesDir(), "paired-computers.json"));
+
+        @JavascriptInterface
+        public String readPeers() {
+            try { return new String(peers.readFully(), StandardCharsets.UTF_8); }
+            catch (Exception e) { return ""; }
+        }
+
+        @JavascriptInterface
+        public boolean savePeers(String json) {
+            FileOutputStream out = null;
+            try {
+                out = peers.startWrite();
+                out.write(json.getBytes(StandardCharsets.UTF_8));
+                peers.finishWrite(out);
+                return true;
+            } catch (Exception e) {
+                if (out != null) peers.failWrite(out);
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void discoverComputers(final String id) {
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    try { callback(id, 200, LanDiscovery.find()); }
+                    catch (Exception e) { callback(id, 0, "自动发现不可用，请手动输入电脑地址"); }
+                }
+            }).start();
+        }
+
+        @JavascriptInterface
+        public String deviceName() {
+            return android.os.Build.MODEL;
+        }
+
         @JavascriptInterface
         public String readState() {
             File f = new File(getFilesDir(), STATE_FILE);
@@ -192,16 +230,23 @@ public class MainActivity extends Activity {
             File f = new File(getFilesDir(), STATE_FILE);
             File tmp = new File(getFilesDir(), STATE_FILE + ".tmp");
             try {
-                OutputStream os = new FileOutputStream(tmp);
-                os.write(json.getBytes(StandardCharsets.UTF_8));
-                os.flush();
-                os.close();
+                try (FileOutputStream out = new FileOutputStream(tmp)) {
+                    out.write(json.getBytes(StandardCharsets.UTF_8));
+                    out.getFD().sync();
+                }
                 if (f.exists()) {
                     File bak = new File(getFilesDir(), "vocab-state.bak.json");
-                    if (bak.exists()) bak.delete();
-                    f.renameTo(bak);
+                    File copy = new File(getFilesDir(), "vocab-state.bak.tmp");
+                    try (FileInputStream in = new FileInputStream(f);
+                         FileOutputStream out = new FileOutputStream(copy)) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    }
+                    android.system.Os.rename(copy.getPath(), bak.getPath());
                 }
-                return tmp.renameTo(f);
+                android.system.Os.rename(tmp.getPath(), f.getPath());
+                return true;
             } catch (Exception e) {
                 Log.e(TAG, "writeState failed", e);
                 return false;
@@ -221,10 +266,9 @@ public class MainActivity extends Activity {
             if (!bak.exists() || bak.length() == 0) return false;
             try {
                 byte[] data = readAll(new FileInputStream(bak));
-                OutputStream os = new FileOutputStream(f);
-                os.write(data);
-                os.flush();
-                os.close();
+                File tmp = new File(getFilesDir(), STATE_FILE + ".restore");
+                try (FileOutputStream os = new FileOutputStream(tmp)) { os.write(data); }
+                android.system.Os.rename(tmp.getPath(), f.getPath());
                 return true;
             } catch (Exception e) {
                 Log.e(TAG, "restoreBak failed", e);
@@ -297,7 +341,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String getVersion() {
-            return "0.3.2";
+            return "0.4.0";
         }
 
         @JavascriptInterface
@@ -339,9 +383,10 @@ public class MainActivity extends Activity {
         try {
             conn = (HttpURLConnection) new URL(url).openConnection();
             conn.setRequestMethod("GET".equalsIgnoreCase(method) ? "GET" : "POST");
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(15000);
-            conn.setInstanceFollowRedirects(true);
+            boolean sync = url.contains("/api/sync") || url.contains("/api/pair");
+            conn.setConnectTimeout(sync ? 3500 : 15000);
+            conn.setReadTimeout(sync ? 30000 : 15000);
+            conn.setInstanceFollowRedirects(!sync);
             conn.setRequestProperty("User-Agent", UA);
             conn.setRequestProperty("Accept", "*/*");
             if (headersJson != null && headersJson.trim().length() > 2) {

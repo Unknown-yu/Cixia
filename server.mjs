@@ -3,12 +3,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { countWords, loadState, saveState, mergeStates, normalize } from './src/state.mjs';
+import { countWords, loadState, saveState, normalize } from './src/state.mjs';
+import { createPairing, isConsole, advertise } from './src/pairing.mjs';
+import { createSync } from './src/sync.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
 const DATA = path.join(ROOT, 'data');
 const PORT = Number(process.env.PORT || 5178);
+const pairing = createPairing(DATA, PORT);
+const sync = createSync();
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -32,14 +36,13 @@ let updateCache = { repo: '', at: 0, data: null };
 
 /* ---------- 同步记录（最近 40 次，供「我」页显示手机有没有连进来） ---------- */
 const SYNC_LOG = [];
-function noteSync(req, mode, out, words) {
+function noteSync(req, mode, out, name) {
   const item = {
     at: new Date().toISOString(),
     ip: String((req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, ''),
     mode: mode,
     ok: !!out.ok,
-    words: Number(words || 0),
-    reset: !!out.reset,
+    name, words: out.words, rev: out.rev,
   };
   SYNC_LOG.push(item);
   if (SYNC_LOG.length > 40) SYNC_LOG.shift();
@@ -103,20 +106,21 @@ function send(res, code, body, type = 'application/json; charset=utf-8') {
   res.writeHead(code, {
     'content-type': type,
     'cache-control': 'no-store',
-    'access-control-allow-origin': '*',
-    'access-control-allow-headers': 'content-type',
-    'access-control-allow-methods': 'GET,POST,PUT,OPTIONS',
+    'x-content-type-options': 'nosniff',
   });
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 }
 
-function readBody(req, limit = 8 * 1024 * 1024) {
+function readBody(req, limit = 32 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
     req.on('data', (c) => {
       size += c.length;
-      if (size > limit) { reject(new Error('body too large')); req.destroy(); return; }
+      if (size > limit) {
+        reject(Object.assign(new Error('请求过大，请减少传输内容'), { status: 413 }));
+        return;
+      }
       chunks.push(c);
     });
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
@@ -138,8 +142,67 @@ async function proxyGet(urlStr) {
   return { status: r.status, body: text };
 }
 
+function snapshot(st, label) {
+  label = label.replace(/[^\w-]/g, '');
+  const dir = path.join(DATA, 'backups');
+  fs.mkdirSync(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const file = path.join(dir, `${label}-${stamp}.json`);
+  fs.writeFileSync(file, JSON.stringify(st, null, 1));
+  const keep = fs.readdirSync(dir)
+    .filter((f) => f.endsWith('.json'))
+    .map((f) => ({ f, t: fs.statSync(path.join(dir, f)).mtimeMs }))
+    .sort((a, b) => b.t - a.t);
+  for (const old of keep.slice(40)) {
+    try { fs.unlinkSync(path.join(dir, old.f)); } catch (e) { /* ignore */ }
+  }
+  return file;
+}
+
 async function api(req, res, url) {
   const p = url.pathname;
+  const admin = isConsole(req);
+  const browser = pairing.identify(req, 'browser');
+  const post = req.method === 'POST';
+  const refuse = () => send(res, 401, { ok: false, error: '请在电脑端获取配对码，重新配对' });
+  if (req.headers.origin && req.headers.origin !== 'http://' + req.headers.host) {
+    return send(res, 403, { error: '请从词匣页面访问' });
+  }
+  if (p === '/api/health') return send(res, 200, { ok: true, at: new Date().toISOString() });
+  if (p === '/api/sync/info' && req.method === 'GET') {
+    return send(res, 200, { ...pairing.info, admin, authorized: !!(admin || browser) });
+  }
+  if (p === '/api/pair' && post) {
+    const input = JSON.parse(await readBody(req, 2048));
+    const device = pairing.pair(input);
+    if (!device) return send(res, 403, { error: '配对码错误或已失效，请在电脑上核对或重新生成' });
+    if (input.kind === 'browser') {
+      res.setHeader('Set-Cookie', 'cixia=' + device.token + '; HttpOnly; SameSite=Strict; Path=/api/; Max-Age=31536000');
+      return send(res, 200, { ok: true });
+    }
+    return send(res, 200, { ok: true, ...device });
+  }
+  if (p === '/api/sync/check' && post) {
+    const proof = pairing.proof(JSON.parse(await readBody(req, 1024)));
+    return proof ? send(res, 200, { proof }) : refuse();
+  }
+  if (p.startsWith('/api/pair/')) {
+    if (!admin) return send(res, 403, { error: '请在电脑本机管理配对' });
+    if (p === '/api/pair/code' && post) return send(res, 200, pairing.issueCode());
+    if (p === '/api/pair/devices' && req.method === 'GET') return send(res, 200, pairing.list());
+    if (p === '/api/pair/remove' && post) {
+      pairing.revoke(JSON.parse(await readBody(req, 1024)).id);
+      return send(res, 200, { ok: true });
+    }
+  }
+  const transfer = p === '/api/sync' || p === '/api/sync/preview';
+  const device = transfer && pairing.identify(req, 'android');
+  if (transfer && !device) {
+    // 旧客户端没有授权头，升级前不接受明文整库覆盖。
+    if (!req.headers.authorization) return send(res, 426, { error: '请升级安卓词匣并重新配对' });
+    return refuse();
+  }
+  if (!transfer && !admin && !browser) return refuse();
 
   /* 每次写入都把 rev +1，客户端拿旧 rev 写入会被拒，避免旧页面覆盖新数据 */
   const commit = (st) => {
@@ -151,8 +214,6 @@ async function api(req, res, url) {
     return saveState(DATA, st);
   };
 
-  if (p === '/api/health') return send(res, 200, { ok: true, at: new Date().toISOString() });
-
   if (p === '/api/lan' && req.method === 'GET') {
     const nets = os.networkInterfaces();
     const out = [];
@@ -161,25 +222,28 @@ async function api(req, res, url) {
       if (skipName.test(name)) continue;
       for (const n of nets[name] || []) {
         if (n.family !== 'IPv4' || n.internal) continue;
-        // 只保留像局域网/家庭网的地址，虚拟网卡（172.17.x 这类 docker 网段）排后面
+        // 仅显示手机可以手动填写的局域网 IPv4 地址。
         const a = n.address;
-        let score = 9;
+        let score;
         if (/^192\.168\./.test(a)) score = 0;
         else if (/^10\./.test(a)) score = 1;
         else if (/^172\.(1[6-9]|2\d|3[01])\./.test(a)) score = 5;
+        else continue;
         out.push({ name, address: a, score });
       }
     }
     out.sort((x, y) => x.score - y.score);
     return send(res, 200, {
       ok: true,
-      port: PORT,
+      port: pairing.info.port,
       addresses: out.map((x) => ({ name: x.name, address: x.address })),
     });
   }
 
   if (p === '/api/state' && req.method === 'GET') {
-    return send(res, 200, loadState(DATA));
+    const state = loadState(DATA);
+    if (!admin) delete state.settings.aiKey;
+    return send(res, 200, state);
   }
 
   if (p === '/api/state' && req.method === 'PUT') {
@@ -196,26 +260,19 @@ async function api(req, res, url) {
         message: '数据已被其他地方更新，请刷新页面',
       });
     }
-    const saved = commit(normalize(body));
+    const next = normalize({ ...cur, ...body });
+    if (!admin) {
+      delete next.settings.aiKey;
+      if (cur.settings.aiKey) next.settings.aiKey = cur.settings.aiKey;
+    }
+    const saved = commit(next);
     return send(res, 200, { ok: true, rev: saved.meta.rev, updatedAt: saved.meta.updatedAt });
   }
 
   if (p === '/api/backup' && req.method === 'POST') {
     try {
       const st = loadState(DATA);
-      const dir = path.join(DATA, 'backups');
-      fs.mkdirSync(dir, { recursive: true });
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const label = String((url.searchParams.get('label') || 'manual')).replace(/[^\w\-]/g, '');
-      const file = path.join(dir, `${label}-${stamp}.json`);
-      fs.writeFileSync(file, JSON.stringify(st, null, 1));
-      const keep = fs.readdirSync(dir)
-        .filter((f) => f.endsWith('.json'))
-        .map((f) => ({ f, t: fs.statSync(path.join(dir, f)).mtimeMs }))
-        .sort((a, b) => b.t - a.t);
-      for (const old of keep.slice(40)) {
-        try { fs.unlinkSync(path.join(dir, old.f)); } catch (e) { /* ignore */ }
-      }
+      const file = snapshot(st, url.searchParams.get('label') || 'manual');
       return send(res, 200, { ok: true, file: path.basename(file), words: countWords(st), decks: Object.keys(st.decks || {}).length });
     } catch (e) {
       return send(res, 500, { error: String(e.message || e) });
@@ -260,39 +317,17 @@ async function api(req, res, url) {
     return send(res, 200, { ok: true, items: SYNC_LOG.slice(-8).reverse() });
   }
 
-  if (p === '/api/sync' && req.method === 'POST') {
-    const body = JSON.parse(await readBody(req) || '{}');
-    const local = loadState(DATA);
-    const incoming = normalize(body.state || {});
-    const mode = String(body.mode || 'merge');
-    const localSeq = Number((local.meta && local.meta.replaceSeq) || 0);
-    const incomingSeq = Number((incoming.meta && incoming.meta.replaceSeq) || 0);
-
-    let out;
-    // 电脑 -> 手机：把电脑端整份词库给手机，服务端不动
-    if (mode === 'pull') {
-      out = { ok: true, mode: 'pull', rev: local.meta.rev, state: local };
-    } else if (mode === 'push') {
-      // 手机 -> 电脑：用手机的词库整体覆盖电脑（保留电脑端的设置与设备信息）
-      const next = normalize({
-        ...local,
-        decks: incoming.decks,
-        passages: incoming.passages,
-        logs: incoming.logs,
-        meta: { ...local.meta, replaceSeq: Math.max(localSeq, incomingSeq) + 1 },
-      });
-      commit(next);
-      out = { ok: true, mode: 'push', rev: next.meta.rev, state: next };
-    } else if (localSeq > 0 && incomingSeq < localSeq) {
-      // 合并：电脑端换过词库、而这台设备还没跟上时，直接用电脑端的词库覆盖它
-      out = { ok: true, mode: 'merge', reset: true, rev: local.meta.rev, state: local };
-    } else {
-      const merged = mergeStates(local, incoming);
-      commit(merged);
-      out = { ok: true, mode: 'merge', rev: merged.meta.rev, state: merged };
-    }
-    noteSync(req, mode, out, countWords(out.state));
-    return send(res, 200, out);
+  if (transfer && post) {
+    const body = JSON.parse(await readBody(req));
+    if (!pairing.identify(req, 'android')) return refuse();
+    const preview = p.endsWith('/preview');
+    const local = loadState(DATA, { strict: true });
+    const result = sync({ device, body, preview, local, commit: next => {
+      if (body.mode === 'push') snapshot(local, 'before-sync');
+      return commit(next);
+    } });
+    if (!preview && result.data.ok) noteSync(req, body.mode, result.data, device.name);
+    return send(res, result.status, result.data);
   }
 
   if (p === '/api/update' && req.method === 'GET') {
@@ -370,32 +405,23 @@ async function api(req, res, url) {
 
   if (p === '/api/ai/status' && req.method === 'GET') {
     const key = resolveKey();
-    return send(res, 200, { ok: true, configured: !!key, tail: key ? key.slice(-4) : '' });
+    return send(res, 200, { ok: true, configured: !!key, tail: admin && key ? key.slice(-4) : '' });
   }
 
   return send(res, 404, { error: 'not found' });
 }
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   try {
+    const url = new URL(req.url, 'http://localhost');
     if (url.pathname.startsWith('/api/')) {
-      if (req.method === 'OPTIONS') {
-        res.writeHead(204, {
-          'access-control-allow-origin': '*',
-          'access-control-allow-headers': 'content-type',
-          'access-control-allow-methods': 'GET,POST,PUT,OPTIONS',
-          'access-control-max-age': '86400',
-        });
-        return res.end();
-      }
       return await api(req, res, url);
     }
 
     let rel = decodeURIComponent(url.pathname);
     if (rel === '/') rel = '/index.html';
     const file = path.join(PUBLIC, rel);
-    if (!file.startsWith(PUBLIC)) return send(res, 403, 'forbidden', 'text/plain');
+    if (!file.startsWith(PUBLIC + path.sep)) return send(res, 403, 'forbidden', 'text/plain');
     if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) {
       return send(res, 404, 'not found', 'text/plain');
     }
@@ -403,12 +429,14 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': MIME[ext] || 'application/octet-stream', 'cache-control': 'no-store' });
     fs.createReadStream(file).pipe(res);
   } catch (e) {
-    console.error('[server]', e);
-    if (!res.headersSent) send(res, 500, { error: String(e.message || e) });
+    const status = e.status || (e instanceof SyntaxError ? 400 : 500);
+    if (!res.headersSent) send(res, status, { error: status === 413 ? e.message : '读写失败，请检查数据后重试' });
   }
 });
 
-server.listen(PORT, () => {
-  console.log(`词匣电脑版已启动: http://127.0.0.1:${PORT}`);
+server.listen(PORT, process.env.CIXIA_HOST || undefined, () => {
+  pairing.info.port = server.address().port;
+  if (process.env.CIXIA_HOST !== '127.0.0.1') advertise(pairing.info);
+  console.log(`词匣电脑版已启动: http://127.0.0.1:${pairing.info.port}`);
   console.log(`数据目录: ${DATA}`);
 });

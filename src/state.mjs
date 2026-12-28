@@ -35,13 +35,14 @@ export function stateFile(dataDir) {
   return path.join(dataDir, 'vocab-state.json');
 }
 
-export function loadState(dataDir) {
+export function loadState(dataDir, { strict = false } = {}) {
   const file = stateFile(dataDir);
   if (!fs.existsSync(file)) return emptyState();
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
     return normalize(raw);
   } catch (e) {
+    if (strict) throw e;
     console.error('[state] load failed:', e.message);
     const bak = file + '.broken-' + Date.now();
     try { fs.copyFileSync(file, bak); } catch {}
@@ -196,7 +197,7 @@ function mergeDeck(da, db) {
   const other = base === da ? db : da;
   const words = { ...da.words };
   for (const [k, wb] of Object.entries(db.words || {})) {
-    const wa = words[k];
+    const wa = Object.hasOwn(words, k) ? words[k] : null;
     if (!wa) { words[k] = wb; continue; }
     words[k] = mergeWord(wa, wb);
   }
@@ -215,7 +216,7 @@ export function mergeStates(a, b) {
 
   const decks = { ...a.decks };
   for (const [id, db] of Object.entries(b.decks)) {
-    const da = decks[id];
+    const da = Object.hasOwn(decks, id) ? decks[id] : null;
     decks[id] = da ? mergeDeck(da, db) : db;
   }
 

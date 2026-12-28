@@ -600,16 +600,36 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); background: transparent; }
 .btn.danger.armed { background: var(--danger); border-color: var(--danger); color: #fff; }
 .warn-box { font-size: 12.5px; line-height: 1.65; color: var(--muted); background: color-mix(in srgb, #c8a34a 12%, transparent); border: 1px solid color-mix(in srgb, #c8a34a 28%, var(--line)); border-radius: 10px; padding: 9px 11px; margin: 10px 0 4px; }
-.sync-modes { display: grid; gap: 8px; margin: 10px 0 4px; }
-.sync-mode { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 13px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); text-align: left; font: inherit; cursor: pointer; transition: border-color .15s, background .15s; }
-.sync-mode b { font-size: 14px; font-weight: 600; letter-spacing: .01em; }
-.sync-mode span { font-size: 12px; color: var(--muted); }
-.sync-mode:hover { border-color: var(--accent); }
-.sync-mode:active { background: var(--wash); }
-.sync-mode.armed { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, var(--card)); }
-.sync-mode.armed b { color: var(--danger); }
-.sync-mode.is-pc b { color: var(--muted); }
-.sync-mode:disabled { opacity: .55; cursor: default; }
+/* ---------- 局域网配对与同步 ---------- */
+.sync-panel { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; scroll-margin: 72px 0 90px; }
+.sync-panel [role="status"]:empty, .sync-devices:empty { display: none; }
+.sync-panel [role="status"] { font-size: 13px; line-height: 1.6; }
+.sync-panel [role="status"] button { margin-left: 8px; }
+.sync-panel button:disabled { opacity: .55; cursor: wait; }
+.sync-panel summary { font-size: 14px; cursor: pointer; padding: 4px 0; }
+.sync-line, .pair-row { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+.sync-line > button, .pair-row > button { flex: none; }
+.sync-note { display: block; font-size: 13px; color: var(--muted); line-height: 1.6; }
+.sync-panel label, .sync-directions { margin-bottom: 6px; }
+.sync-state { font-size: 13px; color: var(--muted); }
+.sync-state.online { color: var(--accent); }
+.sync-state::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: currentColor; }
+.sync-code, .sync-summary { background: var(--bg); border-radius: 12px; padding: 12px; }
+.sync-code { text-align: center; }
+.sync-code b { font: 600 28px var(--font-mono); letter-spacing: .2em; color: var(--accent); }
+.sync-summary span { display: block; font-size: 14px; margin-top: 5px; }
+.sync-devices { display: grid; gap: 8px; }
+.sync-devices .sync-line { padding-top: 8px; border-top: 1px solid var(--line); }
+.sync-directions { margin-top: 6px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.sync-error { color: var(--danger); }
+.sync-panel .sync-decide .btn { margin: 0; flex: 1; height: 44px; }
+.sheet .sync-summary { background: var(--card); border: 1px solid var(--line); }
+.sync-panel .warn-box { margin: 0; color: var(--ink); }
+.sync-panel .btn.small { min-height: 36px; }
+.pair-row { margin-top: 10px; }
+.pair-input { min-width: 0; font-family: var(--font-mono); letter-spacing: .08em; }
+#pairGate { max-width: 400px; margin: 12vh auto; padding: 24px; }
+#pairGate h1 { font-size: 21px; }
 .undo-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--muted); border: 1px dashed var(--line); border-radius: 10px; padding: 8px 10px; margin: 10px 0 2px; }
 
 .bk-list { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }

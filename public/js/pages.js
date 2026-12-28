@@ -31,7 +31,6 @@
 
   /* ================= 词库 ================= */
   var libState = { q: '', sort: 'weight', limit: 60 };
-  var syncArm = { act: null, timer: null };   /* 电脑↔手机 覆盖型同步的二次确认 */
 
   pages.lib = function () {
     var st = W.stats();
@@ -747,7 +746,9 @@
     var st = W.stats();
     var view = U.$('#view');
 
-    if (!reviewState.queue.length) {
+    // 同步会替换词库对象，旧复习队列仍指向同步前的单词。
+    if (!reviewState.queue.length || reviewState.deck !== App.deck.active()) {
+      reviewState.deck = App.deck.active();
       reviewState.queue = buildQueue();
       reviewState.idx = 0;
       reviewState.revealed = false;
@@ -875,26 +876,13 @@
       '</div></section>' +
       '<section class="sect"><h2>AI 助教</h2><div class="sect-body">' +
         row('状态', '<span class="muted" id="aiState">检查中…</span>') +
-        row('DeepSeek 密钥', '<input id="setAiKey" class="field small" type="password" placeholder="sk-…" value="' + esc(s.aiKey || '') + '">') +
+        (App.sync.remote() ? '' : row('DeepSeek 密钥', '<input id="setAiKey" class="field small" type="password" placeholder="sk-…" value="' + esc(s.aiKey || '') + '">')) +
         '<div class="btn-row"><button class="btn small" data-act="open-ai">打开 AI 助教</button>' +
-        '<button class="btn small" data-act="save-ai-key">保存密钥</button></div>' +
-        '<p class="hint">电脑版会自动读取本机 DSH 的密钥；手机上需要自己填一次。密钥只存在本机词库文件里。</p>' +
+        (App.sync.remote() ? '</div><p class="hint">密钥由电脑本机管理。</p>' :
+          '<button class="btn small" data-act="save-ai-key">保存密钥</button></div>' +
+          '<p class="hint">电脑版会自动读取本机 DSH 的密钥；手机上需要自己填一次。密钥只存在本机词库文件里。</p>') +
       '</div></section>' +
-      '<section class="sect"><h2>电脑 ↔ 手机同步</h2><div class="sect-body">' +
-        row('电脑端地址', '<input id="setSync" class="field small" placeholder="http://192.168.1.5:5178" value="' + esc(s.syncUrl || '') + '">') +
-        '<div class="btn-row"><button class="btn small" data-act="save-sync">保存地址</button></div>' +
-        '<div class="sync-modes">' +
-          '<button class="sync-mode' + (isPhone ? '' : ' is-pc') + '" data-act="sync-pull"' + (isPhone ? '' : ' disabled') + '>' +
-            '<b>电脑 → 手机</b><span>本机词库换成电脑的</span></button>' +
-          '<button class="sync-mode' + (isPhone ? '' : ' is-pc') + '" data-act="sync-push"' + (isPhone ? '' : ' disabled') + '>' +
-            '<b>手机 → 电脑</b><span>电脑词库换成手机的</span></button>' +
-          '<button class="sync-mode' + (isPhone ? '' : ' is-pc') + '" data-act="sync-merge"' + (isPhone ? '' : ' disabled') + '>' +
-            '<b>词库合并</b><span>两边取并集，都保留</span></button>' +
-        '</div>' +
-        (isPhone ? '' : '<p class="hint">上面三个按钮在手机端点；电脑端是主词库所在，只负责被同步。</p>') +
-        '<p class="hint" id="lanHint">手机填电脑的局域网地址；同一 WiFi 下即可同步。</p>' +
-        '<p class="hint" id="syncLast">正在读取同步记录…</p>' +
-      '</div></section>' +
+      '<section class="sect"><h2>局域网同步</h2><div id="syncPanel" class="sync-panel"></div></section>' +
       '<section class="sect"><h2>数据</h2><div class="sect-body">' +
         '<div class="btn-row">' +
           (isPhone ? '' : '<button class="btn small" data-act="export">导出备份</button>') +
@@ -966,55 +954,6 @@
         U.toast(s.aiKey ? '密钥已保存' : '已清空密钥');
         pages.me();
       }
-      if (act === 'save-sync') {
-        var se = U.$('#setSync');
-        s.syncUrl = (se && se.value || '').trim().replace(/\/+$/, '');
-        App.store.save();
-        U.toast(s.syncUrl ? '地址已保存' : '已清空地址');
-      }
-      if (act === 'sync-pull' || act === 'sync-push' || act === 'sync-merge') {
-        var mode = act.replace('sync-', '');
-        // 电脑端是被同步的一方，方向同步由手机发起
-        if (mode !== 'merge' && App.platform !== 'android') {
-          U.toast('方向同步要在手机端点：电脑端保存着主词库', 2400);
-          return;
-        }
-        var seNow = U.$('#setSync');
-        if (seNow && seNow.value.trim()) {
-          s.syncUrl = seNow.value.trim().replace(/\/+$/, '');
-          App.store.save();
-        }
-        if (!App.sync.base()) {
-          U.toast('先填电脑端地址（同一 WiFi 下的 http://IP:5178）', 2800);
-          if (seNow) seNow.focus();
-          return;
-        }
-        // 覆盖型操作要二次确认
-        if (mode !== 'merge' && syncArm.act !== act) {
-          syncArm.act = act;
-          clearTimeout(syncArm.timer);
-          syncArm.timer = setTimeout(function () { syncArm.act = null; }, 6000);
-          var bb = b.querySelector('b');
-          if (bb) bb.textContent = '再点一次确认';
-          b.classList.add('armed');
-          U.toast(mode === 'pull' ? '会用电脑词库覆盖本机，再点一次确认' : '会用本机词库覆盖电脑，再点一次确认', 2400);
-          return;
-        }
-        syncArm.act = null;
-        clearTimeout(syncArm.timer);
-        var sb = b;
-        sb.disabled = true;
-        U.toast(mode === 'pull' ? '正在把电脑词库拉到本机…' : mode === 'push' ? '正在把本机词库推到电脑…' : '正在合并…', 1800);
-        App.sync.run(mode).then(function (r) {
-          sb.disabled = false;
-          U.toast((mode === 'pull' ? '已换成电脑词库：' : mode === 'push' ? '已覆盖电脑词库：' : '已合并：') + r.words + ' 个词', 2400);
-          pages.me();
-        }).catch(function (err) {
-          sb.disabled = false;
-          U.toast('同步失败：' + (err.message || err), 3000);
-          pages.me();
-        });
-      }
       if (act === 'check-update') {
         var up = U.$('#upState'), box = U.$('#upBox');
         if (up) up.textContent = '正在连接 GitHub 检查…';
@@ -1068,35 +1007,7 @@
       el.style.color = r.configured ? 'var(--accent)' : 'var(--danger)';
     });
 
-    if (App.platform !== 'android') {
-      App.net.send('GET', '/api/lan', null, null).then(function (r) {
-        if (r.status !== 200) return;
-        var j = {};
-        try { j = JSON.parse(r.body); } catch (e) { return; }
-        var first = (j.addresses || [])[0];
-        var el = U.$('#lanHint');
-        if (first && el) {
-          el.innerHTML = '手机填 <b>http://' + esc(first.address) + ':' + j.port + '</b>（同一 WiFi）。方向同步（电脑→手机 / 手机→电脑）由手机发起。';
-        }
-      }).catch(function () {});
-    } else {
-      var le = U.$('#lanHint');
-      if (le) le.innerHTML = '在同一 WiFi 下填电脑地址，然后选一种同步方式：<b>电脑 → 手机</b> 会把本机词库换成电脑的，<b>手机 → 电脑</b> 会把电脑词库换成手机的（这两个都会先问一次），<b>词库合并</b> 则两边取并集。';
-    }
-
-    App.net.send('GET', '/api/sync/last', null, null).then(function (r) {
-      var el = U.$('#syncLast');
-      if (!el) return;
-      if (r.status !== 200) { el.textContent = ''; return; }
-      var j = {};
-      try { j = JSON.parse(r.body); } catch (e) { el.textContent = ''; return; }
-      var last = (j.items || [])[0];
-      if (!last) { el.textContent = '还没有任何设备连入过这台电脑。'; return; }
-      var d = new Date(last.at);
-      var hh = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
-      var who = last.mode === 'pull' ? '电脑 → 手机' : last.mode === 'push' ? '手机 → 电脑' : '词库合并';
-      el.textContent = '最近一次连入：' + hh + ' · ' + who + ' · 来自 ' + last.ip + ' · ' + last.words + ' 词 · ' + (last.ok ? '成功' : '失败');
-    }).catch(function () {});
+    App.sync.mount(U.$('#syncPanel'));
   };
 
   function row(label, control) {

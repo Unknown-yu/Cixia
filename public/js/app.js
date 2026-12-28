@@ -8,13 +8,14 @@
   /* ---------- 底部抽屉 ---------- */
   var sheetEl = null;
 
-  App.sheet = function (html, bind) {
+  App.sheet = function (html, bind, onClose) {
     App.closeSheet();
     var ov = document.createElement('div');
     ov.className = 'sheet-overlay';
     ov.innerHTML = '<div class="sheet"><div class="sheet-grip"></div><div class="sheet-content">' + html + '</div></div>';
     document.body.appendChild(ov);
     sheetEl = ov;
+    ov.onSheetClose = onClose;
     requestAnimationFrame(function () { ov.classList.add('open'); });
     ov.addEventListener('click', function (e) {
       if (e.target === ov) App.closeSheet();
@@ -26,6 +27,7 @@
     if (!sheetEl) return;
     var el = sheetEl;
     sheetEl = null;
+    if (el.onSheetClose) el.onSheetClose();
     el.classList.remove('open');
     setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 220);
   };
@@ -456,6 +458,7 @@
     App.store.load().then(function () {
       seedIfEmpty();
       App.router.init();
+      if (!App.net.isAndroid()) App.sync.watch();
       // 调试：?ai=1 直接打开 AI 抽屉（配合截图检查用）
       if (/[?&]ai=1/.test(location.search)) {
         setTimeout(function () { App.ai.open({ lemma: '' }); }, 300);
@@ -466,11 +469,14 @@
           if (/^\/(lib)?$/.test(App.router.current)) U.toast('输入一个英文单词回车，即可联网查词并入库', 3200);
         }, 600);
       }
+    }, function (err) {
+      if (!App.store.frozen) App.sync.showLogin(err.message || '连接失败，请刷新重试');
     });
 
-    window.addEventListener('beforeunload', function () { App.store.flush(); });
+    function flushPending() { if (App.store._timer) App.store.flush(); }
+    window.addEventListener('beforeunload', flushPending);
     document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'hidden') App.store.flush();
+      if (document.visibilityState === 'hidden') flushPending();
       else App.store.refresh();        // 回到页面时看看别处有没有改过数据
     });
     window.addEventListener('focus', function () { App.store.refresh(); });

@@ -6,7 +6,7 @@
   var NB = global.NativeBridge || null;
 
   App.platform = NB ? 'android' : 'web';
-  App.version = '0.3.2';
+  App.version = '0.4.0';
 
   /* ---------------- 工具 ---------------- */
   var U = App.util = {
@@ -65,6 +65,15 @@
   };
 
   App.net = {
+    discover: function () {
+      if (!NB || !NB.discoverComputers) return Promise.resolve([]);
+      return new Promise(function (resolve, reject) {
+        var id = ++seq;
+        waiters[id] = { resolve: resolve, reject: reject };
+        try { NB.discoverComputers(id); }
+        catch (e) { delete waiters[id]; reject(e); }
+      }).then(function (r) { return JSON.parse(r.body); });
+    },
     isAndroid: function () { return !!NB; },
     send: function (method, url, headers, body) {
       if (NB) {
@@ -169,6 +178,16 @@
     };
   }
 
+  function stateResponse(r) {
+    if (r.status === 401) {
+      Store.frozen = true;
+      App.sync.showLogin();
+      throw new Error('请先配对');
+    }
+    if (!r.ok) throw new Error('无法读取词库，请刷新重试');
+    return r.json();
+  }
+
   var Store = App.store = {
     data: null,
     _timer: null,
@@ -186,25 +205,25 @@
           return Promise.resolve(Store.data);
         }
         return fetch('/api/state', { cache: 'no-store' })
-          .then(function (r) { return r.json(); })
+          .then(stateResponse)
           .then(function (j) {
             Store.data = normalizeState(j);
             Store.baseRev = Number((Store.data.meta && Store.data.meta.rev) || 0);
             return Store.data;
-          })
-          .catch(function () { Store.data = emptyState(); return Store.data; });
+          });
       })();
       return Store._loading;
     },
 
     /* 别的页面/设备改过数据时，重新拉一遍，避免拿旧数据把新数据覆盖掉 */
     refresh: function () {
-      if (NB || Store.frozen || !Store.data) return Promise.resolve(false);
+      if (NB || Store.frozen || !Store.data || Store._timer || Store._inflight) return Promise.resolve(false);
+      var before = Store.baseRev;
       return fetch('/api/state', { cache: 'no-store' })
-        .then(function (r) { return r.json(); })
+        .then(stateResponse)
         .then(function (j) {
           var rv = Number((j.meta && j.meta.rev) || 0);
-          if (!rv || rv === Store.baseRev) return false;
+          if (!rv || rv === Store.baseRev || before !== Store.baseRev || Store._timer || Store._inflight) return false;
           Store.data = normalizeState(j);
           Store.baseRev = rv;
           if (App.router) App.router.render();
@@ -223,6 +242,7 @@
 
     flush: function () {
       clearTimeout(Store._timer);
+      Store._timer = null;
       if (!Store.data || Store.frozen) return Promise.resolve();
       /* 串行化：上一次 PUT 未回来时先标记，等它完成后再合并成一次写，
          否则连续 save(true) 会带同一个 baseRev 撞 409 */
@@ -242,7 +262,12 @@
     _flushNow: function () {
       var json = JSON.stringify(Store.data);
       if (NB) {
-        try { NB.writeState(json); } catch (e) { console.error(e); }
+        try {
+          if (!NB.writeState(json)) throw new Error('手机存储空间不足或不可写');
+        } catch (e) {
+          U.toast('未能保存词库，请检查手机存储空间');
+          return Promise.resolve(false);
+        }
         App.store.touchWidget();
         return Promise.resolve();
       }
@@ -258,7 +283,7 @@
           setTimeout(function () { location.reload(); }, 900);
           return null;
         }
-        return r.json().then(function (j) {
+        return stateResponse(r).then(function (j) {
           if (j && j.rev) Store.baseRev = Number(j.rev);
           return j;
         });
@@ -287,7 +312,7 @@
       }
       /* 电脑端：先取一次当前 rev 再写，否则会带旧 baseRev 撞 409 */
       return fetch('/api/state', { cache: 'no-store' })
-        .then(function (r) { return r.json(); })
+        .then(stateResponse)
         .then(function (cur) {
           Store.baseRev = Number((cur && cur.meta && cur.meta.rev) || 0);
           return Store.flush();
@@ -296,47 +321,18 @@
     },
   };
 
-  /* ---------------- 电脑↔手机同步 ---------------- */
-  App.sync = {
-    base: function () {
-      var s = (App.store.data && App.store.data.settings) || {};
-      return String(s.syncUrl || '').trim().replace(/\/+$/, '');
-    },
-    run: function (mode) {
-      mode = mode || 'merge';
-      var base = App.sync.base();
-      if (!base) return Promise.reject(new Error('还没有填电脑端地址'));
-      if (!/^https?:\/\//.test(base)) return Promise.reject(new Error('地址要以 http:// 开头'));
-      /* 先等本地保存落盘（它会刷新 baseRev），否则同步后紧接着的保存会拿到过期的 rev 被 409 拒掉 */
-      var prep = Promise.resolve(App.store.flush()).catch(function () {});
-      return prep.then(function () {
-        return App.net.send('POST', base + '/api/sync', { 'content-type': 'application/json' },
-          JSON.stringify({ state: App.store.data, mode: mode }));
-      }).then(function (r) {
-        if (r.status !== 200) throw new Error('同步失败（HTTP ' + r.status + '）');
-        var j = {};
-        try { j = JSON.parse(r.body); } catch (e) { throw new Error('返回数据无法解析'); }
-        if (!j.state || !j.state.decks) throw new Error('返回数据缺少词库');
-        var merged = normalizeState(j.state);
-        App.store.data.decks = merged.decks;
-        App.store.data.passages = merged.passages;
-        App.store.data.logs = merged.logs;
-        if (merged.settings && merged.settings.activeDeck && App.store.data.decks[merged.settings.activeDeck]) {
-          App.store.data.settings.activeDeck = merged.settings.activeDeck;
-        }
-        if (merged.meta) {
-          App.store.data.meta.replaceSeq = merged.meta.replaceSeq;
-          App.store.data.meta.updatedAt = merged.meta.updatedAt;
-          /* 服务端在同步时已经 commit，rev 变了；这里必须跟上，否则紧接着的保存会被 409 拒绝 */
-          if (merged.meta.rev) {
-            App.store.data.meta.rev = merged.meta.rev;
-            App.store.baseRev = Number(merged.meta.rev) || 0;
-          }
-        }
-        App.store.save(true);
-        return { words: Object.keys(merged.words).length, reset: !!j.reset, mode: mode };
-      });
-    },
+  // 同步结果落盘成功后才切换内存里的词库，保留其余本机数据和当前可用的词库。
+  Store.applyLibrary = function (state) {
+    var next = normalizeState(Object.assign({}, Store.data, {
+      decks: state.decks, passages: state.passages, logs: state.logs,
+      meta: Object.assign({}, Store.data.meta, { replaceSeq: state.meta.replaceSeq, updatedAt: U.now() })
+    }));
+    if (!NB.writeState(JSON.stringify(next))) throw new Error('手机保存失败，请检查剩余空间后重试');
+    clearTimeout(Store._timer);
+    Store._timer = null;
+    Object.assign(Store.data, { decks: next.decks, passages: next.passages, logs: next.logs, meta: next.meta });
+    Store.data.settings.activeDeck = next.settings.activeDeck;
+    Store.touchWidget();
   };
 
   /* ---------------- 版本检查 / 打开链接 ---------------- */
@@ -467,7 +463,7 @@
           fin(yes);
           App.closeSheet();
         });
-      });
+      }, function () { fin(false); });
     });
   };
 
