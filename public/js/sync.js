@@ -182,6 +182,7 @@
   }
 
   App.sync = {
+    snapshot: snapshot,
     remote: function () { return !NB && !/^(localhost|127\.0\.0\.1|\[::1\])$/i.test(location.hostname); },
     request: request, info: info, peers: peers, pair: pair, forget: forget, remember: remember,
     connect: connect, verify: verify, address: address, compare: compare, run: run, busy: function () { return busy; }

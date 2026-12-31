@@ -38,6 +38,7 @@ public class MainActivity extends Activity {
     private static final String UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
     private WebView web;
+    private AndroidPeers androidPeers;
     private String pendingLemma;
     private boolean pageReady;
 
@@ -95,6 +96,7 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
+        androidPeers = new AndroidPeers(web);
         web.addJavascriptInterface(new Bridge(), "NativeBridge");
 
         setContentView(web);
@@ -164,6 +166,18 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        androidPeers.foreground(true);
+    }
+
+    @Override
+    protected void onPause() {
+        androidPeers.foreground(false);
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
         if (web != null) {
             web.removeJavascriptInterface("NativeBridge");
@@ -175,6 +189,10 @@ public class MainActivity extends Activity {
 
     /* ---------------- JS bridge ---------------- */
     private class Bridge {
+        @JavascriptInterface public String peerStatus() { return androidPeers.status(); }
+        @JavascriptInterface public boolean peerAction(String action, String id) { return androidPeers.action(action, id); }
+        @JavascriptInterface public String peerRead(String key) { return androidPeers.read(key); }
+        @JavascriptInterface public void peerReply(String key, String result) { androidPeers.reply(key, result); }
 
         private final AtomicFile peers = new AtomicFile(new File(getNoBackupFilesDir(), "paired-computers.json"));
 
@@ -246,6 +264,7 @@ public class MainActivity extends Activity {
                     android.system.Os.rename(copy.getPath(), bak.getPath());
                 }
                 android.system.Os.rename(tmp.getPath(), f.getPath());
+                androidPeers.changed();
                 return true;
             } catch (Exception e) {
                 Log.e(TAG, "writeState failed", e);
@@ -269,6 +288,7 @@ public class MainActivity extends Activity {
                 File tmp = new File(getFilesDir(), STATE_FILE + ".restore");
                 try (FileOutputStream os = new FileOutputStream(tmp)) { os.write(data); }
                 android.system.Os.rename(tmp.getPath(), f.getPath());
+                androidPeers.changed();
                 return true;
             } catch (Exception e) {
                 Log.e(TAG, "restoreBak failed", e);
@@ -341,7 +361,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String getVersion() {
-            return "0.4.0";
+            return "0.5.1";
         }
 
         @JavascriptInterface
