@@ -6,7 +6,7 @@
   var NB = global.NativeBridge || null;
 
   App.platform = NB ? 'android' : 'web';
-  App.version = '0.5.1';
+  App.version = '0.7.0';
 
   /* ---------------- 工具 ---------------- */
   var U = App.util = {
@@ -142,8 +142,9 @@
     out.weight = Number(out.weight) || 1;
     out.mastery = Number(out.mastery) || 0;
     out.lookupCount = Number(out.lookupCount) || 0;
-    ['senses', 'forms', 'relations', 'phrases', 'exam', 'confusables', 'tags'].forEach(function (k) {
+    ['senses', 'examples', 'forms', 'relations', 'phrases', 'exam', 'confusables', 'tags'].forEach(function (k) {
       if (!Array.isArray(out[k])) out[k] = [];
+      else if (out[k].includes(null)) out[k] = out[k].filter(function (item) { return item !== null; });
     });
     if (!out.phonetic || typeof out.phonetic !== 'object') out.phonetic = { uk: '', us: '' };
     return out;
@@ -170,7 +171,7 @@
         aiEndpoint: '',
         syncUrl: '',
         theme: 'light',
-        activeDeck: '',
+        activeDeck: 'default',
       },
       decks: { default: emptyDeck('default', '我的词库', 'custom', '') },
       passages: [],
@@ -752,14 +753,21 @@
 
     sorted: function (mode) {
       var list = W.all();
-      if (mode === 'alpha') return list.sort(function (a, b) { return a.lemma.localeCompare(b.lemma); });
+      if (mode === 'alpha' || mode === 'alphaDesc') {
+        var direction = mode === 'alpha' ? 1 : -1;
+        return list.sort(function (a, b) { return direction * a.lemma.localeCompare(b.lemma); });
+      }
       if (mode === 'recent') {
         return list.sort(function (a, b) {
-          return String(b.lastLookupAt || b.updatedAt || '').localeCompare(String(a.lastLookupAt || a.updatedAt || ''));
+          // 改笔记、收藏也会更新 updatedAt，不能把它们算作查询。
+          return String(b.lastLookupAt || '').localeCompare(String(a.lastLookupAt || '')) ||
+            a.lemma.localeCompare(b.lemma);
         });
       }
       if (mode === 'new') return list.sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); });
-      return list.sort(function (a, b) { return (b.weight - a.weight) || a.lemma.localeCompare(b.lemma); });
+      return list.sort(function (a, b) {
+        return (mode === 'weightAsc' ? a.weight - b.weight : b.weight - a.weight) || a.lemma.localeCompare(b.lemma);
+      });
     },
 
     search: function (q) {

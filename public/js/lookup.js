@@ -232,7 +232,9 @@
         return { word: existing, isNew: false, fromCache: true };
       }
 
+      var target = App.deckWords();
       var fetched = await lookup.fetch(q);
+      if (target !== App.deckWords()) throw new Error('词库已变更，请重新查词');
       var rec = App.normalizeWord(fetched, fetched.lemma);
       rec.source = 'lookup';
       rec.weight = 2;

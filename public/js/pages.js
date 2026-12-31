@@ -15,11 +15,6 @@
     var s = w.senses[0];
     return (s.pos ? s.pos + ' ' : '') + (s.cn || s.en || '');
   }
-  function weightBadge(w) {
-    var n = s2i(w.weight);
-    if (n <= 1) return '';
-    return '<span class="wbadge">×' + n + '</span>';
-  }
   function masteryDots(w) {
     var m = U.clamp(s2i(w.mastery), 0, 5);
     var out = '<span class="dots" title="熟练度 ' + m + '/5">';
@@ -30,98 +25,10 @@
   var pages = App.pages = {};
 
   /* ================= 词库 ================= */
-  var libState = { q: '', sort: 'weight', limit: 60 };
-
-  pages.lib = function () {
-    var st = W.stats();
-    var list = libState.q ? W.search(libState.q) : W.sorted(libState.sort);
-    var lim = libState.q ? 300 : (libState.limit || 60);
-    var shown = list.slice(0, lim);
-
-    var html = '' +
-      '<div class="deck-bar">' +
-        '<button class="deck-chip" data-act="deck-switch">' +
-          '<span class="dc-name">' + esc(deckName()) + '</span>' +
-          '<span class="dc-count">' + st.total + ' 词</span>' +
-          '<span class="dc-caret">▾</span>' +
-        '</button>' +
-        '<button class="btn small ghost" data-act="deck-new">＋ 新词库</button>' +
-      '</div>' +
-      '<div class="stat-row">' +
-        '<div class="stat"><b>' + st.total + '</b><span>词库</span></div>' +
-        '<div class="stat"><b>' + st.known + '</b><span>已掌握</span></div>' +
-        '<div class="stat"><b>' + st.due + '</b><span>待复习</span></div>' +
-        '<div class="stat"><b>' + st.weightSum + '</b><span>总关注度</span></div>' +
-      '</div>' +
-      '<div class="toolbar">' +
-        '<div class="filter-wrap"><input id="libFilter" class="field" placeholder="筛选词库 / 搜索释义" value="' + esc(libState.q) + '"></div>' +
-        '<div class="chips" id="sortChips">' +
-          chip('weight', '按关注度', libState.sort) +
-          chip('recent', '最近查询', libState.sort) +
-          chip('new', '新加入', libState.sort) +
-          chip('alpha', '字母', libState.sort) +
-        '</div>' +
-      '</div>';
-
-    if (!st.total) {
-      html += '<div class="empty"><h3>这个词库还是空的</h3>' +
-        '<p>可以直接导入现成的词表，也可以在顶部输入框查一个词并加入。</p>' +
-        '<div class="btn-row center">' +
-          '<button class="btn primary" data-act="lib-import">导入词表</button>' +
-          '<button class="btn" data-act="lib-replace">用文件替换</button>' +
-        '</div></div>';
-    } else if (!list.length) {
-      html += '<div class="empty"><p>没有匹配「' + esc(libState.q) + '」的词。</p></div>';
-    } else {
-      html += '<div class="list">';
-      shown.forEach(function (w) {
-        html += '<a class="card word-card" href="#/word/' + encodeURIComponent(w.lemma) + '">' +
-          '<div class="wc-main">' +
-            '<div class="wc-head"><span class="lemma">' + esc(w.lemma) + '</span>' +
-            (phonetic(w) ? '<span class="phon">' + esc(phonetic(w)) + '</span>' : '') + '</div>' +
-            '<div class="wc-def">' + esc(firstSense(w) || '（暂无释义）') + '</div>' +
-          '</div>' +
-          '<div class="wc-side">' + weightBadge(w) + masteryDots(w) + '</div>' +
-        '</a>';
-      });
-      html += '</div>';
-      if (list.length > shown.length) {
-        html += '<button class="btn block more-btn" data-act="lib-more">加载更多（还剩 ' + (list.length - shown.length) + ' 个词）</button>';
-      } else if (list.length >= 300) {
-        html += '<p class="hint">仅显示前 300 条，输入关键词可缩小范围。</p>';
-      }
-    }
-
-    U.$('#view').innerHTML = html;
-
-    var f = U.$('#libFilter');
-    if (f) {
-      f.addEventListener('input', U.debounce(function () {
-        libState.q = f.value.trim();
-        pages.lib();
-      }, 160));
-    }
-    var chips = U.$('#sortChips');
-    if (chips) {
-      chips.addEventListener('click', function (e) {
-        var b = e.target.closest('[data-sort]');
-        if (!b) return;
-        libState.sort = b.getAttribute('data-sort');
-        libState.limit = 60;
-        pages.lib();
-      });
-    }
-    U.$('#view').onclick = function (e) {
-      if (e.target.closest('[data-act="lib-more"]')) {
-        libState.limit = (libState.limit || 60) + 60;
-        pages.lib();
-      }
-      if (e.target.closest('[data-act="deck-switch"]')) deckSheet();
-      if (e.target.closest('[data-act="deck-new"]')) newDeckDialog();
-      if (e.target.closest('[data-act="lib-import"]')) importWordsDialog();
-      if (e.target.closest('[data-act="lib-replace"]')) replaceWordsDialog();
-    };
-  };
+  pages.lib = App.createLibrary({
+    deckSheet: deckSheet, newDeck: newDeckDialog, importWords: importWordsDialog, replaceWords: replaceWordsDialog,
+    mountEntry: mountEntry,
+  });
 
   function deckName() {
     var d = App.deck.active();
@@ -163,7 +70,6 @@
           b.querySelector('.dr-sub').textContent = '正在切换…';
           App.deck.switchTo(id).then(function () {
             App.closeSheet();
-            libState.limit = 60;
             U.toast('已切换到「' + deckName() + '」');
             App.router.render();
           }).catch(function (err) {
@@ -231,10 +137,6 @@
     });
   }
 
-  function chip(k, label, active) {
-    return '<button class="chip ' + (k === active ? 'on' : '') + '" data-sort="' + k + '">' + label + '</button>';
-  }
-
   function emptyBlock(title, desc, action) {
     return '<div class="empty"><h3>' + esc(title) + '</h3><p>' + esc(desc) + '</p>' +
       '<button class="btn primary" data-act="focus-search">' + esc(action || '去查词') + '</button></div>';
@@ -248,9 +150,11 @@
 
     if (!w) {
       view.innerHTML = '<div class="loading">正在查询「' + esc(lemma) + '」…</div>';
+      var route = App.router.current;
       App.lookup.query(lemma).then(function () {
-        pages.word(args);
+        if (App.router.current === route) pages.word(args);
       }).catch(function (e) {
+        if (App.router.current !== route) return;
         view.innerHTML = '<div class="empty"><h3>没查到这个词</h3><p>' + esc(e.message || '') + '</p>' +
           '<a class="btn" href="#/lib">返回词库</a></div>';
       });
@@ -258,87 +162,104 @@
     }
 
     var nb = navBack();
-    var html = '<a class="back" href="#' + esc(nb.from) + '">‹ ' + esc(nb.name) + '</a>' +
-      '<header class="word-head">' +
-        '<div class="head-row"><h1>' + esc(w.lemma) + '</h1>' +
-          '<div class="weight-ctl"><button class="mini" data-act="w-minus">−</button>' +
-          '<span class="w-num" title="关注度：越高越常出现在短文与抽查中">' + s2i(w.weight) + '</span>' +
-          '<button class="mini" data-act="w-plus">+</button></div>' +
-        '</div>' +
-        '<div class="phon-row">' +
-          (w.phonetic.uk ? '<button class="phon-btn" data-act="audio" data-type="1">英 ' + esc('/' + w.phonetic.uk + '/') + ' <span class="spk">🔊</span></button>' : '') +
-          (w.phonetic.us ? '<button class="phon-btn" data-act="audio" data-type="2">美 ' + esc('/' + w.phonetic.us + '/') + ' <span class="spk">🔊</span></button>' : '') +
-          (!w.phonetic.uk && !w.phonetic.us ? '<span class="muted">暂无音标</span>' : '') +
-        '</div>' +
-        (w.exam && w.exam.length ? '<div class="tags">' + w.exam.map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') + '</div>' : '') +
-        '<div class="word-tools"><button class="btn ghost small" data-act="open-ai" data-lemma="' + esc(w.lemma) + '">问 AI</button></div>' +
-      '</header>';
-
-    /* 释义 */
-    if (wordState.lemma !== w.lemma) { wordState.lemma = w.lemma; wordState.sensesExpanded = false; }
-    html += section('释义', renderSenses(w, wordState.sensesExpanded));
-    /* 例句 */
-    if (w.examples && w.examples.length) html += section('例句', renderExamples(w));
-    /* 词形 */
-    if (w.forms && w.forms.length) html += section('词形变化', renderForms(w));
-    /* 构词解析 */
-    var sp = App.groups.split(w.lemma);
-    if (sp) html += section('构词解析', renderSplit(w, sp), true);
-    /* 关系 */
-    var rel = renderRelations(w);
-    if (rel) html += section('相关词', rel);
-    /* 短语 */
-    if (w.phrases && w.phrases.length) html += section('短语搭配', renderPhrases(w));
-    /* 记忆法 / 词源 */
-    if (w.mnemonic) html += section('记忆法', '<p class="text">' + esc(w.mnemonic) + '</p>');
-    if (w.etymology) html += section('词源', '<p class="text small">' + esc(w.etymology) + '</p>', true);
-    if (w.aiNote) html += section('用法说明', '<p class="text small">' + esc(w.aiNote) + '</p>', true);
-    /* 笔记 */
-    html += section('我的笔记', '<textarea id="noteBox" class="note" rows="3" placeholder="写下助记、易错点…">' + esc(w.notes || '') + '</textarea>' +
-      '<div class="row-end"><button class="btn small" data-act="save-note">保存笔记</button></div>');
-    /* 危险区 */
-    html += '<div class="danger"><button class="link-danger" data-act="del-word">从词库移除</button></div>';
-
-    view.innerHTML = html;
-
-    /* 事件 */
-    view.onclick = function (e) {
-      var rel2 = e.target.closest('[data-rel]');
-      if (rel2) {
-        e.preventDefault();
-        openPeek(rel2.getAttribute('data-rel'));
-        return;
-      }
-      var b = e.target.closest('[data-act]');
-      if (!b) return;
-      var act = b.getAttribute('data-act');
-      if (act === 'audio') { playAudio(w.lemma, b.getAttribute('data-type')); }
-      if (act === 'w-plus') { W.bump(w.lemma, 1); U.toast('关注度 +1'); pages.word(args); }
-      if (act === 'w-minus') {
-        w.weight = Math.max(1, s2i(w.weight) - 1); W.put(w); U.toast('关注度 −1'); pages.word(args);
-      }
-      if (act === 'more-senses') { wordState.sensesExpanded = true; pages.word(args); }
-      if (act === 'save-note') {
-        var box = U.$('#noteBox');
-        w.notes = box ? box.value : '';
-        W.put(w); U.toast('笔记已保存');
-      }
-      if (act === 'del-word') {
-        if (confirm('确定把「' + w.lemma + '」从词库移除？')) { W.remove(w.lemma); App.router.go('/lib'); }
-      }
-    };
+    view.innerHTML = '<a class="back" href="#' + esc(nb.from) + '">‹ ' + esc(nb.name) + '</a>' +
+      '<article class="entry" aria-label="完整词条"></article>';
+    mountEntry(U.$('.entry', view), w);
   };
 
-  function section(title, body, collapsed) {
-    return '<section class="sect' + (collapsed ? ' collapsible' : '') + '">' +
-      '<h2>' + esc(title) + '</h2><div class="sect-body">' + body + '</div></section>';
+  // 宽屏换词、排序或调整关注度时保留未保存的输入，草稿不写入词库或备份。
+  var noteDrafts = new WeakMap();
+
+  function pronunciation(w, type, label, value) {
+    var text = value ? '/' + String(value).replace(/^\/|\/$/g, '') + '/' : '';
+    return '<button class="entry-sound" data-act="audio" data-type="' + type + '" aria-label="' +
+      esc('播放' + label + ' ' + w.lemma + ' ' + text) + '"><span>' + label + '</span>' + esc(text) +
+      '<svg class="lib-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3ZM16 9q3 3 0 6m3-9q6 6 0 12"/></svg></button>';
   }
 
-  var wordState = { lemma: '', sensesExpanded: false };
+  function mountEntry(host, w, onChange) {
+    var sound = (w.phonetic.uk ? pronunciation(w, '1', '英', w.phonetic.uk) : '') +
+      (w.phonetic.us ? pronunciation(w, '2', '美', w.phonetic.us) : '');
+    var html = '<header class="word-head" data-lemma="' + esc(w.lemma) + '">' +
+      '<div class="entry-tools"><div class="entry-weight" title="关注度越高，越常出现在短文与复习中">' +
+      '<span>关注度</span><button data-act="w-minus" aria-label="降低关注度">−</button>' +
+      '<strong class="w-num" aria-live="polite">' + s2i(w.weight) + '</strong>' +
+      '<button data-act="w-plus" aria-label="提高关注度">+</button></div>' +
+      '<span class="entry-mastery">熟练度 ' + masteryDots(w) + '</span></div>' +
+      '<h1>' + esc(w.lemma) + '</h1>' +
+      '<div class="entry-phon">' + (sound || pronunciation(w, '1', '发音', '')) + '</div>' +
+      (w.exam.length ? '<div class="tags">' + w.exam.map(function (t) { return '<span class="tag">' + esc(t) + '</span>'; }).join('') + '</div>' : '') +
+      '</header><div class="entry-senses" aria-label="释义">' + renderSenses(w, true) + '</div>';
+
+    if (w.examples && w.examples.length) html += section('例句', renderExamples(w));
+    if (w.phrases.length) html += section('短语搭配', renderPhrases(w));
+    if (w.forms.length) html += section('词形变化', renderForms(w));
+    var sp = App.groups.split(w.lemma);
+    if (sp) html += section('构词解析', renderSplit(w, sp));
+    var rel = renderRelations(w);
+    if (rel) html += section('相关词', rel);
+    if (w.mnemonic) html += section('记忆法', '<p class="text">' + esc(w.mnemonic) + '</p>');
+    if (w.etymology) html += section('词源', '<p class="text">' + esc(w.etymology) + '</p>');
+    if (w.aiNote) html += section('用法说明', '<p class="text">' + esc(w.aiNote) + '</p>');
+
+    html += section('我的笔记', '<textarea id="noteBox" class="note" aria-label="我的笔记" rows="3" placeholder="写下助记、易错点…"></textarea>' +
+      '<div class="row-end"><span class="note-state" role="status"></span><button class="btn small" data-act="save-note">保存笔记</button></div>');
+    html += '<div class="danger"><button class="link-danger" data-act="del-word">从词库移除</button></div>';
+    host.innerHTML = html;
+    host.scrollTop = 0;
+    var box = U.$('#noteBox', host);
+    var status = U.$('.note-state', host);
+    var minus = U.$('[data-act="w-minus"]', host);
+    minus.disabled = w.weight <= 1;
+    box.value = noteDrafts.has(w) ? noteDrafts.get(w) : w.notes || '';
+    status.textContent = noteDrafts.has(w) ? '未保存' : '';
+    box.oninput = function () {
+      if (box.value === (w.notes || '')) noteDrafts.delete(w);
+      else noteDrafts.set(w, box.value);
+      status.textContent = noteDrafts.has(w) ? '未保存' : '';
+    };
+    host.onclick = function (e) {
+      if (W.get(w.lemma) !== w) return;
+      var link = e.target.closest('[data-rel]');
+      if (link) return openPeek(link.dataset.rel);
+      var b = e.target.closest('[data-act]');
+      if (!b) return;
+      var act = b.dataset.act;
+      if (act === 'audio') playAudio(w.lemma, b.dataset.type);
+      if (act === 'w-plus' || act === 'w-minus') {
+        if (act === 'w-plus') W.bump(w.lemma, 1);
+        else {
+          w.weight = Math.max(1, s2i(w.weight) - 1);
+          W.put(w);
+        }
+        U.$('.w-num', host).textContent = w.weight;
+        minus.disabled = w.weight <= 1;
+        if (onChange) onChange('weight');
+      }
+      if (act === 'save-note') {
+        w.notes = box.value;
+        W.put(w);
+        noteDrafts.delete(w);
+        status.textContent = '已保存';
+      }
+      if (act === 'del-word') {
+        App.confirm('确定把「' + w.lemma + '」从词库移除？', '移除', true).then(function (yes) {
+          if (!yes || W.get(w.lemma) !== w || !host.isConnected || !host.contains(box)) return;
+          W.remove(w.lemma);
+          if (onChange) onChange('remove');
+          else App.router.go('/lib');
+        });
+      }
+    };
+  }
+
+  function section(title, body) {
+    return '<section class="entry-section"><h2>' + esc(title) + '</h2>' + body + '</section>';
+  }
 
   function renderSenses(w, expanded) {
     if (!w.senses || !w.senses.length) return '<p class="muted">暂无释义</p>';
-    var groups = {};
+    var groups = Object.create(null);
     var order = [];
     w.senses.forEach(function (s) {
       var k = s.pos || '·';
@@ -373,7 +294,7 @@
   function renderForms(w) {
     return '<div class="form-grid">' + w.forms.map(function (f) {
       return '<div class="form-item"><span class="f-word">' + esc(f.form) + '</span>' +
-        (f.labels && f.labels.length ? '<span class="f-label">' + esc(f.labels.join(' / ')) + '</span>' : '') + '</div>';
+        (Array.isArray(f.labels) && f.labels.length ? '<span class="f-label">' + esc(f.labels.join(' / ')) + '</span>' : '') + '</div>';
     }).join('') + '</div>';
   }
 
@@ -395,32 +316,34 @@
     return html;
   }
 
-  function relLabel(type) {    return { syn: '近义词', ant: '反义词', family: '同根词', confuse: '易混词' }[type] || type;
+  function relLabel(type) {
+    return { syn: '近义词', ant: '反义词', family: '同根词', confuse: '易混词' }[type] || type;
   }
 
   function renderRelations(w) {
     var out = '';
     var seen = {};
     (w.relations || []).forEach(function (r) {
-      if (!r.items || !r.items.length) return;
+      if (!Array.isArray(r.items) || !r.items.length) return;
       var items = [];
       r.items.forEach(function (it) {
-        var k = r.type + '|' + String(it.w || '').toLowerCase();
-        if (!it.w || seen[k]) return;
+        if (!it || !it.w) return;
+        var k = r.type + '|' + String(it.w).toLowerCase();
+        if (seen[k]) return;
         seen[k] = 1;
         items.push(it);
       });
       if (!items.length) return;
-      out += '<div class="rel-row"><span class="rel-label">' + relLabel(r.type) + (r.pos ? ' ' + esc(r.pos) : '') + '</span>' +
+      out += '<div class="rel-row"><span class="rel-label">' + esc(relLabel(r.type)) + (r.pos ? ' ' + esc(r.pos) : '') + '</span>' +
         '<div class="rel-words">' + items.map(function (it) {
           return '<button class="rel-word" data-rel="' + esc(it.w) + '" title="' + esc(it.tran || '') + '">' + esc(it.w) +
             (it.tran ? '<span class="rel-tran">' + esc(String(it.tran).slice(0, 10)) + '</span>' : '') + '</button>';
         }).join('') + '</div></div>';
     });
     (w.confusables || []).forEach(function (c) {
-      if (!c.items || !c.items.length) return;
+      if (!Array.isArray(c.items) || !c.items.length) return;
       out += '<div class="rel-row confuse"><span class="rel-label">辨析</span><div class="confuse-list">' +
-        c.items.map(function (it) {
+        c.items.filter(Boolean).map(function (it) {
           return '<div class="confuse-item"><button class="rel-word" data-rel="' + esc(it.w) + '">' + esc(it.w) + '</button>' +
             '<span class="confuse-tran">' + esc(it.tran || '') + '</span></div>';
         }).join('') + '</div></div>';
@@ -1168,7 +1091,20 @@
     });
   }
 
+  function refreshDeckPage() {
+    if (App.router.current === '/lib' || App.router.current === '/') pages.lib();
+    if (App.router.current.indexOf('/me') === 0) pages.me();
+  }
+
+  function preserveProgress(rec, old) {
+    if (!old) return;
+    ['starred', 'starredAt', 'weight', 'mastery', 'notes', 'nextReview', 'createdAt', 'lookupCount', 'lastLookupAt'].forEach(function (key) {
+      if (old[key] !== undefined) rec[key] = old[key];
+    });
+  }
+
   async function runImport(items, opts) {
+    var target = App.deckWords();
     var prog = U.$('#wProgress');
     var bar = U.$('#wBar');
     var msg = U.$('#wMsg');
@@ -1196,16 +1132,16 @@
     });
     App.store.save(true);
     if (msg) msg.textContent = '已写入词库：新增 ' + added + '，已存在 ' + skipped + (queue.length ? '；开始联网补全…' : '');
-    if (App.router.current.indexOf('/me') === 0) pages.me();
-
     if (queue.length) {
+      refreshDeckPage();
       var ok = 0, bad = 0;
       for (var i = 0; i < queue.length; i++) {
         try {
           var fetched = await App.lookup.fetch(queue[i]);
+          if (target !== App.deckWords()) return U.toast('词库已变更，已停止联网补全');
           var r2 = App.normalizeWord(fetched, fetched.lemma);
           var old = App.words.get(queue[i]);
-          r2.weight = old && old.weight ? old.weight : 1;
+          preserveProgress(r2, old);
           r2.source = 'import';
           if (!opts.overwrite && old && old.senses && old.senses.length > 1 && !(r2.senses || []).length) r2.senses = old.senses;
           App.words.put(r2);
@@ -1222,7 +1158,7 @@
     } else {
       U.toast('导入完成，新增 ' + added + ' 词');
     }
-    if (App.router.current.indexOf('/me') === 0) pages.me();
+    refreshDeckPage();
   }
 
   /* ================= 替换词库 ================= */
@@ -1326,6 +1262,8 @@
     var snapFile = null;
     try { snapFile = await App.backup.snap('pre-replace'); } catch (e) { snapFile = null; }
 
+    if (oldMap !== App.deckWords()) return U.toast('词库已变更，已取消替换');
+
     // 手机端：先把「替换前」的状态刷一遍盘，这样下一次写入会把这份状态顶成 .bak
     if (App.backup.local() && window.NativeBridge && window.NativeBridge.writeState) {
       try { window.NativeBridge.writeState(JSON.stringify(App.store.data)); } catch (e) { /* ignore */ }
@@ -1387,14 +1325,10 @@
       for (var i = 0; i < queue.length; i++) {
         try {
           var f = await App.lookup.fetch(queue[i]);
+          if (next !== App.deckWords()) return U.toast('词库已变更，已停止联网补全');
           var r = App.normalizeWord(f, f.lemma);
           var old = deck.words[queue[i]];
-          if (old) {
-            r.weight = old.weight || 1;
-            r.mastery = old.mastery || 0;
-            r.notes = old.notes || '';
-            r.nextReview = old.nextReview || null;
-          }
+          preserveProgress(r, old);
           App.words.put(r);
           ok++;
         } catch (e) { bad++; }
@@ -1409,7 +1343,7 @@
     }
 
     App.closeSheet();
-    if (App.router.current.indexOf('/me') === 0) pages.me();
+    refreshDeckPage();
   }
 
   function undoReplace() {
@@ -1426,7 +1360,7 @@
       replaceState.last = null;
       App.store.save(true);
       U.toast('已撤销，恢复到 ' + last.oldCount + ' 词');
-      if (App.router.current.indexOf('/me') === 0) pages.me();
+      refreshDeckPage();
       return;
     }
 
@@ -1607,6 +1541,8 @@
 
   /* ================= 404 ================= */
   pages.render = function (page, args) {
+    U.$('#app').classList.toggle('is-library', page === 'lib');
+    U.$('#view').onclick = null;
     var fn = pages[page];
     if (!fn) {
       U.$('#view').innerHTML = '<div class="empty"><h3>页面不存在</h3><a class="btn" href="#/lib">回词库</a></div>';
