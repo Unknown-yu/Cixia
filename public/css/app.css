@@ -601,6 +601,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .btn.danger.armed { background: var(--danger); border-color: var(--danger); color: #fff; }
 .warn-box { font-size: 12.5px; line-height: 1.65; color: var(--muted); background: color-mix(in srgb, #c8a34a 12%, transparent); border: 1px solid color-mix(in srgb, #c8a34a 28%, var(--line)); border-radius: 10px; padding: 9px 11px; margin: 10px 0 4px; }
 /* ---------- 局域网配对与同步 ---------- */
+.sect.sync-section { scroll-margin-top: 90px; }
 .sync-panel { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; scroll-margin: 72px 0 90px; }
 .sync-panel [role="status"]:empty, .sync-devices:empty { display: none; }
 .sync-panel [role="status"] { font-size: 13px; line-height: 1.6; }

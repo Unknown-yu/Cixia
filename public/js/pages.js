@@ -805,7 +805,7 @@
           '<button class="btn small" data-act="save-ai-key">保存密钥</button></div>' +
           '<p class="hint">电脑版会自动读取本机 DSH 的密钥；手机上需要自己填一次。密钥只存在本机词库文件里。</p>') +
       '</div></section>' +
-      (App.peers ? '<section class="sect"><h2>安卓设备互同步</h2><div id="peerPanel" class="sync-panel"></div></section>' : '') +
+      (App.peers ? '<section class="sect sync-section"><h2>安卓设备互同步</h2><div id="peerPanel" class="sync-panel"></div></section>' : '') +
       '<section class="sect"><h2>' + (App.peers ? '与电脑同步' : '局域网同步') + '</h2><div id="syncPanel" class="sync-panel"></div></section>' +
       '<section class="sect"><h2>数据</h2><div class="sect-body">' +
         '<div class="btn-row">' +

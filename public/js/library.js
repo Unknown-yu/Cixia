@@ -293,6 +293,15 @@
           refreshRows();
           break;
         case 'sync':
+          // 安卓自动合并在弹窗中暂停，直接定位到「我」页的两种同步方式。
+          if (App.peers) {
+            window.addEventListener('hashchange', function () {
+              var panel = U.$('#peerPanel');
+              if (panel) panel.parentNode.scrollIntoView({ block: 'start' });
+            }, { once: true });
+            App.router.go('/me');
+            break;
+          }
           App.sheet('<div class="peek-head"><h3>局域网同步</h3><button class="close" data-act="close">✕</button></div>' +
             '<div class="sync-panel"></div>', function (root) { App.sync.mount(U.$('.sync-panel', root)); });
           break;
