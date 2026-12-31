@@ -1,14 +1,18 @@
 /* 词匣 service worker：壳走「网络优先 + 缓存兜底」，接口一律走网络。
    —— 网络优先是为了改完代码刷新就能看到新版本，只有断网时才用缓存。 */
-var CACHE = 'cixia-v4';
+var CACHE = 'cixia-v6';
 var ASSETS = [
   './',
   'index.html',
   'css/app.css',
+  'css/library.css',
+  'css/light.css',
   'icons/icon-192.png',
   'icons/icon-512.png',
   'icons/apple-touch-icon.png',
   'js/core.js',
+  'js/light.js',
+  'js/library.js',
   'js/sync.js',
   'js/sync-ui.js',
   'js/forms.js',

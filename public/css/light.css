@@ -1,0 +1,169 @@
+/* 启动光叠加在真实界面上。仅两个视口层参与合成，外层不隔离混合模式。 */
+.cx-boot-light, .cx-boot-light *, .cx-follow-light, .cx-touch-light {
+  pointer-events: none;
+}
+.cx-light-shade, .cx-light-gloss {
+  position: fixed;
+  z-index: 50;
+  opacity: var(--cx-entry, 1);
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  overflow: hidden;
+}
+.cx-light-shade, .cx-follow-light {
+  mix-blend-mode: multiply;
+}
+.cx-light-shade *, .cx-light-gloss *, .cx-follow-light {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+.cx-light-beam, .cx-light-prism, .cx-light-edge {
+  will-change: transform, opacity;
+}
+[data-light="sweep"] .cx-light-beam {
+  top: 50%;
+  left: 50%;
+}
+[data-light="pivot"] .cx-light-beam {
+  transform-origin: 0 50%;
+}
+.cx-light-far {
+  width: 100%;
+  height: 100%;
+  -webkit-mask-image: linear-gradient(to right, transparent, rgba(0,0,0,.067) 9%, rgba(0,0,0,.4) 33%, rgba(0,0,0,.8) 62%, #000 85%);
+  mask-image: linear-gradient(to right, transparent, rgba(0,0,0,.067) 9%, rgba(0,0,0,.4) 33%, rgba(0,0,0,.8) 62%, #000 85%);
+}
+.cx-light-source {
+  width: 21vw;
+  height: 21vw;
+  background: radial-gradient(ellipse 97% 97% at left top, rgba(255,251,228,.64), rgba(255,237,163,.27) 19%, rgba(255,230,189,.08) 50%, transparent);
+}
+.cx-light-prism {
+  width: 22.6vw;
+  height: 19.9vw;
+  mix-blend-mode: multiply;
+  -webkit-mask-image: radial-gradient(ellipse 50% 50%, #000 56%, transparent);
+  mask-image: radial-gradient(ellipse 50% 50%, #000 56%, transparent);
+  background:
+    radial-gradient(ellipse 21% 38% at 54% 58%, rgba(131,255,249,.62) 5%, transparent 95%),
+    radial-gradient(ellipse 43% 37% at 37% 40%, rgba(154,137,255,.74), rgba(179,175,255,.45) 52%, transparent),
+    radial-gradient(ellipse 16% 33% at 49% 54%, rgba(120,188,255,.49), transparent);
+}
+[data-light="sweep"] .cx-light-prism {
+  width: 26vw;
+  height: 23vw;
+  background:
+    radial-gradient(ellipse 21% 24% at 54% 59%, rgba(100,237,255,.68), transparent),
+    radial-gradient(ellipse 44% 42% at 38% 44%, rgba(135,119,246,.75), rgba(152,162,255,.45) 49%, transparent),
+    radial-gradient(ellipse 22% 40% at 49% 53%, rgba(104,191,255,.52), transparent);
+}
+.cx-light-edge {
+  width: .125vw;
+  height: 16vw;
+  background: linear-gradient(transparent, #efffff 48%, white 53%, transparent);
+  filter: drop-shadow(0 0 .27vw #7cfcff) drop-shadow(0 0 .76vw #a799ff);
+}
+[data-light="sweep"] .cx-light-rim {
+  border: 1px solid rgba(255,255,255,.8);
+  box-shadow: inset 0 .1vw .14vw #fff, 0 .59vw .8vw -.35vw rgba(117,68,37,.35);
+}
+
+/* 低版本 WebView 没有组合蒙版时仅保留投影，避免白光盖住文字。 */
+@supports (-webkit-mask-composite: xor) or (mask-composite: exclude) {
+  [data-light="pivot"] .cx-light-rim::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    border-radius: inherit;
+    padding: .14vw;
+    -webkit-mask: linear-gradient(#000, #000) content-box, linear-gradient(#000, #000);
+    mask: linear-gradient(#000, #000) content-box, linear-gradient(#000, #000);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    background: linear-gradient(var(--phi),
+      transparent calc(var(--center) - var(--radius)),
+      rgba(255,236,185,.58) calc(var(--center) - var(--radius) * .55),
+      #fffdf0 calc(var(--center) - var(--radius) * .28),
+      white var(--center),
+      #fdfdff calc(var(--center) + var(--radius) * .21),
+      rgba(198,247,253,.69) calc(var(--center) + var(--radius) * .48),
+      transparent calc(var(--center) + var(--radius)));
+  }
+}
+
+.cx-follow-light {
+  right: 0;
+  bottom: 0;
+  border-radius: inherit;
+  opacity: 0;
+  transition: opacity .42s;
+  background:
+    radial-gradient(ellipse 46% 22% at var(--x) var(--y), #99cbea, transparent),
+    radial-gradient(ellipse 53% 33% at var(--u) 38%, #ffce94, transparent);
+}
+.topbar .cx-follow-light {
+  -webkit-mask-image: linear-gradient(#000 94%, transparent);
+  mask-image: linear-gradient(#000 94%, transparent);
+  background:
+    radial-gradient(ellipse 43% 67% at var(--x) var(--y), #99c8ff, transparent),
+    radial-gradient(ellipse 50% 63% at var(--u) 29%, #ffc38b, transparent);
+}
+
+/* 手指遮住中心时，两侧仍能看到同一组暖光和蓝紫折光。 */
+.cx-touch-light {
+  --cx-touch-power: .42;
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 49;
+  width: 164px;
+  height: 128px;
+  width: clamp(148px, 27vmin, 230px);
+  height: clamp(112px, 21vmin, 180px);
+  opacity: 0;
+  mix-blend-mode: multiply;
+  background:
+    radial-gradient(ellipse 33% 44% at 64% 45%, #8dddf3, transparent),
+    radial-gradient(ellipse 39% 43% at 52% 61%, #b4aafb, transparent),
+    radial-gradient(ellipse 37% 47% at 35% 48%, #ffc38b, transparent);
+}
+.cx-touch-light[data-touch="on"] { opacity: var(--cx-touch-power); }
+.cx-touch-light[data-touch="off"] { animation: cx-touch-fade .38s ease-out; }
+@keyframes cx-touch-fade {
+  from { opacity: var(--cx-touch-power); }
+  to { opacity: 0; }
+}
+
+@media (max-width: 959px) {
+  .cx-light-source { width: 38vw; height: 38vw; }
+  [data-light="pivot"] .cx-light-prism {
+    width: 44vw;
+    height: 28vw;
+    background:
+      radial-gradient(ellipse 26% 35% at 57% 46%, rgba(164,239,236,.74), transparent 95%),
+      radial-gradient(ellipse 36% 42% at 37% 38%, rgba(175,173,255,.73), transparent);
+    -webkit-mask-image: linear-gradient(transparent, rgba(0,0,0,.67) 25%, #000 39%, transparent 51%);
+    mask-image: linear-gradient(transparent, rgba(0,0,0,.67) 25%, #000 39%, transparent 51%);
+  }
+  [data-light="sweep"] .cx-light-prism { width: 65vw; height: 57vw; }
+  [data-light="pivot"] .cx-light-rim::after { padding: .34vw; }
+  [data-light="sweep"] .cx-light-rim {
+    box-shadow: inset 0 .23vw .28vw rgba(255,255,255,.87), 1.1vw 2vw 2.12vw -.98vw rgba(134,82,51,.13);
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .cx-light-shade { mix-blend-mode: soft-light; opacity: calc(.48 * var(--cx-entry, 1)); }
+  .cx-light-gloss { opacity: calc(.32 * var(--cx-entry, 1)); }
+  .cx-touch-light { mix-blend-mode: screen; --cx-touch-power: .2; }
+  .cx-follow-light { mix-blend-mode: soft-light; }
+}
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .cx-boot-light, .cx-follow-light, .cx-touch-light { display: none; }
+}

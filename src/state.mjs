@@ -168,9 +168,12 @@ function mergeWord(wa, wb) {
   const base = richness(wa) >= richness(wb) ? wa : wb;
   const other = base === wa ? wb : wa;
   const fresh = ts(wa) >= ts(wb) ? wa : wb;
+  // 收藏独立于释义丰富度、查询和复习进度，取消收藏也需要传播。
+  const star = String(wa.starredAt || '') >= String(wb.starredAt || '') ? wa : wb;
   return {
     ...other,
     ...base,
+    ...(star.starredAt ? { starred: !!star.starred, starredAt: star.starredAt } : {}),
     phonetic: (base.phonetic && (base.phonetic.uk || base.phonetic.us)) ? base.phonetic : (other.phonetic || base.phonetic),
     senses: pickList(base.senses, other.senses),
     examples: pickList(base.examples, other.examples),

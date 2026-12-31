@@ -262,6 +262,7 @@
         if (!result) { status.textContent = '已取消，词库未更改'; return; }
         U.toast('同步成功 · 共 ' + result.words + ' 词');
         if (App.router.current === '/me') App.pages.me();
+        else if (App.router.current === '/lib' || App.router.current === '/') App.pages.lib();
       } catch (err) {
         badge.classList.remove('online');
         badge.textContent = '同步未完成';

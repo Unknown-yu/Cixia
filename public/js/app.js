@@ -58,6 +58,8 @@
     v.hidden = true;
     v.innerHTML = '';
     if (main) main.hidden = false;
+    clearTimeout(SG.timer);
+    SG.seq++;
     SG.items = [];
     SG.idx = -1;
   }
@@ -192,7 +194,6 @@
   }
 
   function scheduleRemote(q) {
-    SG.seq++;
     var seq = SG.seq;
     clearTimeout(SG.timer);
     SG.timer = setTimeout(function () {
@@ -215,6 +216,7 @@
   function refreshSuggest(q, forceOpen) {
     q = String(q || '').trim();
     SG.q = q;
+    SG.seq++;
     clearTimeout(SG.timer);
     if (!q) {
       SG.items = recentItems();
@@ -327,6 +329,7 @@
       var pwRec = App.words.get(pw);
       if (!pwRec) { U.toast('这个词不在词库里'); return; }
       App.words.bump(pwRec.lemma, 1);
+      App.pages.lib.refreshRows();
       U.toast('「' + pwRec.lemma + '」关注度 ' + (Number(pwRec.weight) || 1));
       b.textContent = '关注度 +1（' + (Number(pwRec.weight) || 1) + '）';
       return;
@@ -353,7 +356,9 @@
     }
 
     if (act === 'open-ai') {
-      App.ai.open({ lemma: b.getAttribute('data-lemma') || '' });
+      var entry = U.$('.word-head[data-lemma]');
+      var current = b.classList.contains('ai-btn') && entry && entry.offsetWidth ? entry.dataset.lemma : '';
+      App.ai.open({ lemma: b.getAttribute('data-lemma') || current });
       return;
     }
   });
@@ -454,10 +459,12 @@
       });
     }
     wireSuggest();
+    U.$('#libraryFilter').addEventListener('click', hideSuggest);
 
     App.store.load().then(function () {
       seedIfEmpty();
       App.router.init();
+      App.light.start();
       if (!App.net.isAndroid()) App.sync.watch();
       // 调试：?ai=1 直接打开 AI 抽屉（配合截图检查用）
       if (/[?&]ai=1/.test(location.search)) {
