@@ -6,7 +6,7 @@
   var NB = global.NativeBridge || null;
 
   App.platform = NB ? 'android' : 'web';
-  App.version = '0.4.0';
+  App.version = '0.4.1';
 
   /* ---------------- 工具 ---------------- */
   var U = App.util = {
@@ -184,8 +184,24 @@
       App.sync.showLogin();
       throw new Error('请先配对');
     }
-    if (!r.ok) throw new Error('无法读取词库，请刷新重试');
+    if (!r.ok) throw new Error('词库请求失败（HTTP ' + r.status + '）');
     return r.json();
+  }
+
+  async function loadWebState() {
+    var r = await fetch('/api/state', { cache: 'no-store', mode: 'same-origin' });
+    if (r.status !== 403) return stateResponse(r);
+    // 只在本机首次读取时单向切换入口。不要跨地址重发写入、传递配对信息或循环跳转。
+    if (location.protocol === 'http:' && location.hostname === '127.0.0.1') {
+      var alternate = new URL('/#/lib', location.origin);
+      alternate.hostname = 'localhost';
+      location.replace(alternate.href);
+      throw new Error('正在通过 localhost 重新打开词库…');
+    }
+    var details = await r.json().catch(function () { return null; });
+    var refused = details && details.error === '请从词匣页面访问';
+    throw new Error('无法读取词库（HTTP 403）：' +
+      (refused ? '词匣未能确认请求来源' : '请求被拒绝，请检查浏览器扩展或代理'));
   }
 
   var Store = App.store = {
@@ -204,8 +220,7 @@
           Store.data = parseState(raw);
           return Promise.resolve(Store.data);
         }
-        return fetch('/api/state', { cache: 'no-store' })
-          .then(stateResponse)
+        return loadWebState()
           .then(function (j) {
             Store.data = normalizeState(j);
             Store.baseRev = Number((Store.data.meta && Store.data.meta.rev) || 0);
